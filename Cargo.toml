@@ -2,5 +2,22 @@
 name = "tt"
 version = "0.1.0"
 edition = "2024"
+description = "Stateless Todoist task CLI"
+license = "MIT"
 
 [dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+clap = { version = "4", features = ["derive"] }
+dirs = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tabled = { version = "0.21", default-features = false, features = ["std"] }
+terminal_size = "0.4"
+toml = { version = "1.1", default-features = false, features = ["parse", "serde", "std"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "json", "std"] }
+ureq = { version = "3.3.0", features = ["json", "platform-verifier"] }
+
+[dev-dependencies]
+tempfile = "3"
