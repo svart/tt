@@ -19,20 +19,6 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    #[command(about = "Manage Todoist tasks")]
-    Task(TaskArgs),
-    #[command(about = "Show resolved configuration without secrets")]
-    Info,
-}
-
-#[derive(Debug, Args)]
-pub struct TaskArgs {
-    #[command(subcommand)]
-    pub command: TaskCommand,
-}
-
-#[derive(Debug, Subcommand)]
-pub enum TaskCommand {
     #[command(about = "List tasks")]
     List(TaskListArgs),
     #[command(about = "Show scheduled and deadline tasks")]
@@ -49,6 +35,8 @@ pub enum TaskCommand {
     Add(TaskAddArgs),
     #[command(about = "Postpone a recurring task", hide = true)]
     Postpone(TaskPostponeArgs),
+    #[command(about = "Show resolved configuration without secrets")]
+    Info,
     #[command(external_subcommand)]
     Target(Vec<String>),
 }

@@ -15,6 +15,21 @@ fn assert_success(output: &std::process::Output) {
 }
 
 #[test]
+fn task_commands_are_exposed_at_the_root_only() {
+    let output = run(&["--help"], "http://127.0.0.1:1");
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("  list"));
+    assert!(stdout.contains("  agenda"));
+    assert!(stdout.contains("  inbox"));
+    assert!(stdout.contains("  add"));
+    assert!(!stdout.contains("  task"));
+
+    let output = run(&["task", "--help"], "http://127.0.0.1:1");
+    assert!(!output.status.success());
+}
+
+#[test]
 fn list_preserves_pagination_metadata_and_stable_ids() {
     let (base, server) = mock(vec![
         (
@@ -33,7 +48,7 @@ fn list_preserves_pagination_metadata_and_stable_ids() {
             r#"{"results":[{"id":"inbox","name":"Inbox"}],"next_cursor":null}"#,
         ),
     ]);
-    let output = run(&["--output-format", "json", "task", "list"], &base);
+    let output = run(&["--output-format", "json", "list"], &base);
     server.join().unwrap();
     assert_success(&output);
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -57,14 +72,14 @@ fn source_todoist_is_compatible_and_source_all_is_rejected() {
         r#"{"results":[],"next_cursor":null}"#,
     )]);
     let output = run(
-        &["--output-format", "json", "task", "list", "source:todoist"],
+        &["--output-format", "json", "list", "source:todoist"],
         &base,
     );
     server.join().unwrap();
     assert_success(&output);
 
     let output = run(
-        &["--output-format", "json", "task", "list", "source:all"],
+        &["--output-format", "json", "list", "source:all"],
         "http://127.0.0.1:1",
     );
     assert!(!output.status.success());
@@ -82,7 +97,6 @@ fn explicit_filter_is_forwarded_to_todoist() {
         &[
             "--output-format",
             "json",
-            "task",
             "list",
             "todoist.filter:today | overdue",
         ],
@@ -106,12 +120,9 @@ fn agenda_and_inbox_use_server_side_filters() {
             r#"{"results":[],"next_cursor":null}"#,
         ),
     ]);
-    let today = run(
-        &["--output-format", "json", "task", "agenda", "today"],
-        &base,
-    );
+    let today = run(&["--output-format", "json", "agenda", "today"], &base);
     assert_success(&today);
-    let inbox = run(&["--output-format", "json", "task", "inbox"], &base);
+    let inbox = run(&["--output-format", "json", "inbox"], &base);
     server.join().unwrap();
     assert_success(&inbox);
 }
@@ -123,7 +134,7 @@ fn text_agenda_keeps_overdue_and_upcoming_sections() {
         "/tasks/filter?query=%21no%20date&limit=200",
         r#"{"results":[{"id":"old","content":"Late","priority":1,"due":{"date":"2020-01-01"}},{"id":"future","content":"Later","priority":1,"due":{"date":"2099-01-01"}}],"next_cursor":null}"#,
     )]);
-    let output = run(&["task", "agenda"], &base);
+    let output = run(&["agenda"], &base);
     server.join().unwrap();
     assert_success(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -140,7 +151,7 @@ fn text_agenda_uses_pkms_sectioned_table_rendering() {
         "/tasks/filter?query=%21no%20date&limit=200",
         r#"{"results":[{"id":"old","content":"Late","priority":1,"due":{"date":"2020-01-01"}},{"id":"future","content":"Later","priority":1,"due":{"date":"2099-01-01"}}],"next_cursor":null}"#,
     )]);
-    let output = run(&["task", "agenda"], &base);
+    let output = run(&["agenda"], &base);
     server.join().unwrap();
     assert_success(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -174,7 +185,7 @@ tasks = ["Id", "Heading"]
         ),
     ]);
     let output = run_with_config(
-        &["task", "list", "--columns", "+Project"],
+        &["list", "--columns", "+Project"],
         &base,
         config,
         &[("TODOIST_API_TOKEN", "test-token")],
@@ -203,7 +214,7 @@ tasks = ["Unknown"]
         r#"{"results":[{"id":"abc","content":"Override","priority":1}],"next_cursor":null}"#,
     )]);
     let output = run_with_config(
-        &["task", "list", "--columns", "Id,Heading"],
+        &["list", "--columns", "Id,Heading"],
         &base,
         config,
         &[("TODOIST_API_TOKEN", "test-token")],
@@ -223,7 +234,7 @@ fn http_logging_excludes_tokens_and_task_content() {
         r#"{"results":[{"id":"abc","content":"private task text","priority":1}],"next_cursor":null}"#,
     )]);
     let output = run_with_env(
-        &["--output-format", "json", "task", "list"],
+        &["--output-format", "json", "list"],
         &base,
         &[("TT_LOG_HTTP", "1")],
     );
@@ -243,10 +254,7 @@ fn marker_and_show_keep_pkms_note_uuid_without_pkms_dependency() {
         "/tasks/abc",
         r#"{"id":"abc","content":"Linked","description":"context pkms:id:11111111-2222-4333-8444-555555555555","priority":1}"#,
     )]);
-    let output = run(
-        &["--output-format", "json", "task", "todoist:abc", "show"],
-        &base,
-    );
+    let output = run(&["--output-format", "json", "todoist:abc", "show"], &base);
     server.join().unwrap();
     assert_success(&output);
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -263,7 +271,7 @@ fn config_token_is_supported_without_exposing_it() {
         )],
         "config-token",
     );
-    let output = run_with_config_token(&["--output-format", "json", "task", "list"], &base);
+    let output = run_with_config_token(&["--output-format", "json", "list"], &base);
     server.join().unwrap();
     assert_success(&output);
     assert!(!String::from_utf8_lossy(&output.stdout).contains("config-token"));
@@ -292,14 +300,7 @@ fn quick_add_preserves_request_and_created_item_contract() {
         ),
     ]);
     let output = run(
-        &[
-            "--output-format",
-            "json",
-            "task",
-            "add",
-            "Buy milk",
-            "project:Work",
-        ],
+        &["--output-format", "json", "add", "Buy milk", "project:Work"],
         &base,
     );
     server.join().unwrap();
@@ -336,7 +337,6 @@ fn structured_add_preserves_field_request() {
         &[
             "--output-format",
             "json",
-            "task",
             "add",
             "title:Ship release",
             "desc:carefully",
@@ -354,42 +354,22 @@ fn structured_add_preserves_field_request() {
 #[test]
 fn close_reopen_and_dry_run_preserve_semantics() {
     let (base, server) = mock(vec![
-        ("POST", "/tasks/abc/close", ""),
-        ("POST", "/tasks/abc/reopen", ""),
+        ("POST", "/tasks/123/close", ""),
+        ("POST", "/tasks/123/reopen", ""),
         (
             "GET",
-            "/tasks/abc",
-            r#"{"id":"abc","content":"Again","priority":1}"#,
+            "/tasks/123",
+            r#"{"id":"123","content":"Again","priority":1}"#,
         ),
     ]);
-    let closed = run(
-        &["--output-format", "json", "task", "todoist:abc", "done"],
-        &base,
-    );
+    let closed = run(&["--output-format", "json", "123", "done"], &base);
     assert_success(&closed);
-    let reopened = run(
-        &[
-            "--output-format",
-            "json",
-            "task",
-            "todoist:abc",
-            "state",
-            "open",
-        ],
-        &base,
-    );
+    let reopened = run(&["--output-format", "json", "123", "state", "open"], &base);
     server.join().unwrap();
     assert_success(&reopened);
 
     let dry = run(
-        &[
-            "--output-format",
-            "json",
-            "task",
-            "todoist:abc",
-            "done",
-            "--dry-run",
-        ],
+        &["--output-format", "json", "123", "done", "--dry-run"],
         "http://127.0.0.1:1",
     );
     assert_success(&dry);
@@ -441,7 +421,6 @@ fn modify_and_postpone_preserve_update_bodies() {
         &[
             "--output-format",
             "json",
-            "task",
             "todoist:abc",
             "mod",
             "title:New",
@@ -451,7 +430,7 @@ fn modify_and_postpone_preserve_update_bodies() {
     );
     assert_success(&modified);
     let postponed = run(
-        &["--output-format", "json", "task", "todoist:abc", "postpone"],
+        &["--output-format", "json", "todoist:abc", "postpone"],
         &base,
     );
     server.join().unwrap();

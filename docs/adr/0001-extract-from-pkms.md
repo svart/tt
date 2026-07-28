@@ -13,7 +13,7 @@ depend on the PKMS release cycle.
 
 `tt` is the sole owner of Todoist HTTP access and Todoist task commands.
 `pkms` remains the owner of local org-mode tasks. The old Todoist command
-surface is retained under `tt task`, including compatibility
+surface is available directly under `tt`, including compatibility
 `source:todoist` filters, stable `todoist:<remote-id>` IDs, structured output,
 filters, metadata views, Quick Add, structured creation, state changes,
 modification, and recurring postponement.

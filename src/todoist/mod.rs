@@ -7,8 +7,8 @@ use crate::cli::{OutputFormat, TaskListArgs, TaskShortcutArgs, TaskTableArgs};
 use crate::config::ResolvedConfig;
 use crate::output::OutputContext;
 use crate::task::{
-    TaskClock, TaskId, TaskItem, TaskModifierSpec, TaskSortField, agenda_day_section_label,
-    apply_limit, parse_task_filters_on, parse_task_sort_fields, retain_agenda_window_task_items_on,
+    TaskClock, TaskItem, TaskModifierSpec, TaskSortField, agenda_day_section_label, apply_limit,
+    parse_task_filters_on, parse_task_sort_fields, retain_agenda_window_task_items_on,
     sort_task_items,
 };
 use anyhow::{Result, bail};
@@ -670,11 +670,20 @@ fn render_changed(output: &OutputContext, action: &'static str, item: TaskItem) 
 }
 
 fn remote_id(raw: &str) -> Result<&str> {
-    match raw.parse::<TaskId>()? {
-        TaskId::Todoist(id) => {
-            let start = raw.len() - id.len();
-            Ok(&raw[start..])
-        }
-        _ => bail!("tt accepts Todoist task IDs such as todoist:<remote-id>"),
+    if raw.is_empty() {
+        bail!("Todoist task ID cannot be empty");
     }
+    if raw.chars().any(char::is_whitespace) {
+        bail!("Todoist task ID cannot contain whitespace");
+    }
+    if let Some(id) = raw.strip_prefix("todoist:") {
+        if id.is_empty() {
+            bail!("Todoist task ID cannot be empty");
+        }
+        return Ok(id);
+    }
+    if raw.contains(':') {
+        bail!("tt accepts bare Todoist task IDs or todoist:<remote-id>");
+    }
+    Ok(raw)
 }

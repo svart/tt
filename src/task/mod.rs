@@ -18,36 +18,35 @@ pub use model::{
 };
 pub use modifiers::TaskModifierSpec;
 
-use crate::cli::{
-    TaskAgendaArgs, TaskAgendaCommand, TaskArgs, TaskCommand, TaskShortcutArgs, TaskUpcomingArgs,
-};
+use crate::cli::{Command, TaskAgendaArgs, TaskAgendaCommand, TaskShortcutArgs, TaskUpcomingArgs};
 use crate::config::ResolvedConfig;
 use crate::output::OutputContext;
 use anyhow::{Result, bail};
 use std::process::ExitCode;
 
-pub fn run(config: &ResolvedConfig, output: &OutputContext, args: TaskArgs) -> Result<ExitCode> {
+pub fn run(config: &ResolvedConfig, output: &OutputContext, command: Command) -> Result<ExitCode> {
     let clock = TaskClock::now();
-    match args.command {
-        TaskCommand::List(args) => super::todoist::run_list(config, output, args, clock),
-        TaskCommand::Agenda(args) => run_agenda(config, output, args, clock),
-        TaskCommand::Inbox(args) => {
+    match command {
+        Command::List(args) => super::todoist::run_list(config, output, args, clock),
+        Command::Agenda(args) => run_agenda(config, output, args, clock),
+        Command::Inbox(args) => {
             super::todoist::run_inbox(config, output, args, clock)?;
             Ok(ExitCode::SUCCESS)
         }
-        TaskCommand::Show(args) => {
+        Command::Show(args) => {
             super::todoist::run_show(config, output, &args.id)?;
             Ok(ExitCode::SUCCESS)
         }
-        TaskCommand::State(args) => {
+        Command::State(args) => {
             super::todoist::run_state(config, output, &args.id, &args.state, args.dry_run)
         }
-        TaskCommand::Done(args) => super::todoist::run_done(config, output, &args.id, args.dry_run),
-        TaskCommand::Add(args) => super::todoist::run_add(config, output, &args.text, clock),
-        TaskCommand::Postpone(args) => {
+        Command::Done(args) => super::todoist::run_done(config, output, &args.id, args.dry_run),
+        Command::Add(args) => super::todoist::run_add(config, output, &args.text, clock),
+        Command::Postpone(args) => {
             super::todoist::run_postpone(config, output, &args.id, args.to.as_deref(), clock)
         }
-        TaskCommand::Target(args) => run_id_first(config, output, &args, clock),
+        Command::Target(args) => run_id_first(config, output, &args, clock),
+        Command::Info => unreachable!("info is handled before task dispatch"),
     }
 }
 

@@ -27,10 +27,10 @@ fn try_run(args: impl IntoIterator<Item = OsString>) -> Result<ExitCode> {
     let config = config::ResolvedConfig::load()?;
     let output = output::OutputContext::new(cli.output_format);
     match cli.command {
-        Command::Task(args) => task::run(&config, &output, args),
         Command::Info => {
             config::print_info(&config, &output)?;
             Ok(ExitCode::SUCCESS)
         }
+        command => task::run(&config, &output, command),
     }
 }
