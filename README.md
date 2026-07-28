@@ -68,7 +68,15 @@ Text is the default output. Use global `--output-format json` or
 `todoist:<remote-id>` in structured output and ID-first actions.
 
 Task tables accept `--columns` and `--line-sep`. Columns are `Id`, `Date`,
-`State`, `Type`, `Prio`, `Tags`, `Project`, `Note`, and `Heading`.
+`State`, `Type`, `Prio`, `Tags`, `Project`, `Note`, and `Heading`. A column
+list replaces the active set; `+Column` and `-Column` adjust the configured or
+built-in defaults:
+
+```bash
+tt task list --columns Id,Heading
+tt task list --columns +Project
+tt task agenda --columns -Project
+```
 
 ## Configuration migration
 

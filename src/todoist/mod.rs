@@ -501,18 +501,7 @@ fn render_text_table(
             Column::Heading,
         ]
     };
-    let configured = configured
-        .map(|values| {
-            values
-                .iter()
-                .map(|value| Column::parse(value))
-                .collect::<Result<Vec<_>>>()
-        })
-        .transpose()?;
-    let columns = resolve_columns(
-        table_options.columns.as_deref(),
-        configured.as_deref().unwrap_or(&defaults),
-    )?;
+    let columns = resolve_columns(table_options.columns.as_deref(), configured, &defaults)?;
     let mut builder = Builder::new();
     builder.push_record(columns.iter().map(|column| column.name()));
     for item in items {
@@ -528,10 +517,45 @@ fn render_text_table(
     Ok(())
 }
 
-fn resolve_columns(raw: Option<&str>, defaults: &[Column]) -> Result<Vec<Column>> {
+fn resolve_columns(
+    raw: Option<&str>,
+    configured: Option<&[String]>,
+    defaults: &[Column],
+) -> Result<Vec<Column>> {
+    if let Some(raw) = raw
+        && !raw
+            .split(',')
+            .map(str::trim)
+            .any(|value| value.starts_with(['+', '-']))
+    {
+        return apply_column_selection(raw, &[]);
+    }
+    let base = configured
+        .map(|values| parse_column_names(values.iter().map(String::as_str)))
+        .transpose()?
+        .unwrap_or_else(|| defaults.to_vec());
     let Some(raw) = raw else {
-        return Ok(defaults.to_vec());
+        return Ok(base);
     };
+    apply_column_selection(raw, &base)
+}
+
+fn parse_column_names<'a>(values: impl Iterator<Item = &'a str>) -> Result<Vec<Column>> {
+    let mut columns = Vec::new();
+    for value in values {
+        let column = Column::parse(value)?;
+        if columns.contains(&column) {
+            bail!("Duplicate task column '{}'.", column.name());
+        }
+        columns.push(column);
+    }
+    if columns.is_empty() {
+        bail!("Task columns must include at least one column");
+    }
+    Ok(columns)
+}
+
+fn apply_column_selection(raw: &str, defaults: &[Column]) -> Result<Vec<Column>> {
     let values = raw
         .split(',')
         .map(str::trim)

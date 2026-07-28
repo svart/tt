@@ -22,18 +22,7 @@ pub(super) fn render_sectioned_text_table(
         Column::Project,
         Column::Heading,
     ];
-    let configured = configured
-        .map(|values| {
-            values
-                .iter()
-                .map(|value| Column::parse(value))
-                .collect::<Result<Vec<_>>>()
-        })
-        .transpose()?;
-    let columns = resolve_columns(
-        table_options.columns.as_deref(),
-        configured.as_deref().unwrap_or(&defaults),
-    )?;
+    let columns = resolve_columns(table_options.columns.as_deref(), configured, &defaults)?;
     let widths = agenda_column_widths(sections, &columns);
     let section_width = widths.iter().sum::<usize>() + table_padding_width(columns.len());
 

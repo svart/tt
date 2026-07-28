@@ -50,6 +50,28 @@ pub fn run_with_config_token(args: &[&str], base_url: &str) -> Output {
     output_with_timeout(&mut command)
 }
 
+pub fn run_with_config(
+    args: &[&str],
+    base_url: &str,
+    config: &str,
+    env: &[(&str, &str)],
+) -> Output {
+    let config_dir = tempfile::tempdir().unwrap();
+    let config_path = config_dir.path().join("tt.toml");
+    std::fs::write(&config_path, config).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_tt"));
+    command
+        .args(args)
+        .env("TT_CONFIG", config_path)
+        .env("TT_TODOIST_API_BASE_URL", base_url)
+        .env_remove("TT_PKMS_DB_ROOT")
+        .env_remove("PKMS_DB_ROOT");
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    output_with_timeout(&mut command)
+}
+
 fn output_with_timeout(command: &mut Command) -> Output {
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().expect("failed to spawn tt");

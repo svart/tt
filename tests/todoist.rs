@@ -1,7 +1,9 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::{mock, mock_bodies, mock_with_token, run, run_with_config_token, run_with_env};
+use support::{
+    mock, mock_bodies, mock_with_token, run, run_with_config, run_with_config_token, run_with_env,
+};
 
 fn assert_success(output: &std::process::Output) {
     assert!(
@@ -148,6 +150,69 @@ fn text_agenda_uses_pkms_sectioned_table_rendering() {
     assert!(stdout.contains("╭─── Upcoming "), "stdout:\n{stdout}");
     assert!(!stdout.contains('┬'), "stdout:\n{stdout}");
     assert!(!stdout.contains('│'), "stdout:\n{stdout}");
+}
+
+#[test]
+fn table_columns_use_config_and_cli_adjustments() {
+    let config = r#"
+[todoist]
+token_env = "TODOIST_API_TOKEN"
+
+[columns.todoist]
+tasks = ["Id", "Heading"]
+"#;
+    let (base, server) = mock(vec![
+        (
+            "GET",
+            "/tasks?limit=200",
+            r#"{"results":[{"id":"abc","content":"Configured","project_id":"work","priority":1}],"next_cursor":null}"#,
+        ),
+        (
+            "GET",
+            "/projects?limit=200",
+            r#"{"results":[{"id":"work","name":"Work"}],"next_cursor":null}"#,
+        ),
+    ]);
+    let output = run_with_config(
+        &["task", "list", "--columns", "+Project"],
+        &base,
+        config,
+        &[("TODOIST_API_TOKEN", "test-token")],
+    );
+    server.join().unwrap();
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains(" Id "));
+    assert!(stdout.contains(" Heading "));
+    assert!(stdout.contains(" Project "));
+    assert!(!stdout.contains(" State "));
+}
+
+#[test]
+fn explicit_table_columns_override_invalid_config() {
+    let config = r#"
+[todoist]
+token_env = "TODOIST_API_TOKEN"
+
+[columns.todoist]
+tasks = ["Unknown"]
+"#;
+    let (base, server) = mock(vec![(
+        "GET",
+        "/tasks?limit=200",
+        r#"{"results":[{"id":"abc","content":"Override","priority":1}],"next_cursor":null}"#,
+    )]);
+    let output = run_with_config(
+        &["task", "list", "--columns", "Id,Heading"],
+        &base,
+        config,
+        &[("TODOIST_API_TOKEN", "test-token")],
+    );
+    server.join().unwrap();
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains(" Id "));
+    assert!(stdout.contains(" Heading "));
 }
 
 #[test]
