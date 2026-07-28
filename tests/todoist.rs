@@ -125,10 +125,29 @@ fn text_agenda_keeps_overdue_and_upcoming_sections() {
     server.join().unwrap();
     assert_success(&output);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("╭─ Overdue"));
-    assert!(stdout.contains("╭─ Upcoming"));
+    assert!(stdout.contains("╭─── Overdue"));
+    assert!(stdout.contains("╭─── Upcoming"));
     assert!(stdout.contains("Late"));
     assert!(stdout.contains("Later"));
+}
+
+#[test]
+fn text_agenda_uses_pkms_sectioned_table_rendering() {
+    let (base, server) = mock(vec![(
+        "GET",
+        "/tasks/filter?query=%21no%20date&limit=200",
+        r#"{"results":[{"id":"old","content":"Late","priority":1,"due":{"date":"2020-01-01"}},{"id":"future","content":"Later","priority":1,"due":{"date":"2099-01-01"}}],"next_cursor":null}"#,
+    )]);
+    let output = run(&["task", "agenda"], &base);
+    server.join().unwrap();
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    assert_eq!(stdout.matches(" Id ").count(), 1, "stdout:\n{stdout}");
+    assert!(stdout.contains("╭─── Overdue "), "stdout:\n{stdout}");
+    assert!(stdout.contains("╭─── Upcoming "), "stdout:\n{stdout}");
+    assert!(!stdout.contains('┬'), "stdout:\n{stdout}");
+    assert!(!stdout.contains('│'), "stdout:\n{stdout}");
 }
 
 #[test]

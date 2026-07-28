@@ -1,6 +1,7 @@
 mod client;
 mod mutation;
 mod provider;
+mod table;
 
 use crate::cli::{OutputFormat, TaskListArgs, TaskShortcutArgs, TaskTableArgs};
 use crate::config::ResolvedConfig;
@@ -371,7 +372,7 @@ fn render_agenda_text(
         .filter(|item| item.is_overdue_on(clock.today))
         .cloned()
         .collect::<Vec<_>>();
-    render_section("Overdue", &overdue, table, configured)?;
+    let mut sections = vec![("Overdue".to_string(), overdue)];
 
     match days {
         None => {
@@ -389,8 +390,8 @@ fn render_agenda_text(
                 })
                 .cloned()
                 .collect::<Vec<_>>();
-            render_section("Today", &today, table, configured)?;
-            render_section("Upcoming", &upcoming, table, configured)?;
+            sections.push(("Today".to_string(), today));
+            sections.push(("Upcoming".to_string(), upcoming));
         }
         Some(days) => {
             for offset in 0..days.max(0) {
@@ -400,31 +401,11 @@ fn render_agenda_text(
                     .filter(|item| !item.is_overdue_on(clock.today) && item.dates().contains(&date))
                     .cloned()
                     .collect::<Vec<_>>();
-                render_section(
-                    &agenda_day_section_label(clock.today, date),
-                    &daily,
-                    table,
-                    configured,
-                )?;
+                sections.push((agenda_day_section_label(clock.today, date), daily));
             }
         }
     }
-    Ok(())
-}
-
-fn render_section(
-    label: &str,
-    items: &[TaskItem],
-    table: &TaskTableArgs,
-    configured: Option<&[String]>,
-) -> Result<()> {
-    if items.is_empty() {
-        return Ok(());
-    }
-    println!("╭─ {label}");
-    render_text_table(items, table, configured, true)?;
-    println!("╰─");
-    Ok(())
+    table::render_sectioned_text_table(&sections, table, configured)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -469,6 +450,22 @@ impl Column {
             Self::Project => "Project",
             Self::Note => "Note",
             Self::Heading => "Heading",
+        }
+    }
+
+    fn is_fixed(self) -> bool {
+        matches!(
+            self,
+            Self::Id | Self::Date | Self::State | Self::Type | Self::Prio
+        )
+    }
+
+    fn wrap_weight(self) -> usize {
+        match self {
+            Self::Tags => 20,
+            Self::Project | Self::Note => 35,
+            Self::Heading => 45,
+            _ => 0,
         }
     }
 }
