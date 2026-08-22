@@ -57,33 +57,26 @@ fn list_preserves_pagination_metadata_and_stable_ids() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["source_id"] == "abc")
+        .find(|item| item["display_id"] == "abc")
         .unwrap();
-    assert_eq!(item["display_id"], "todoist:abc");
+    assert_eq!(item["display_id"], "abc");
     assert_eq!(item["project"], "Inbox");
     assert_eq!(item["priority"], "A");
 }
 
 #[test]
-fn source_todoist_is_compatible_and_source_all_is_rejected() {
-    let (base, server) = mock(vec![(
-        "GET",
-        "/tasks?limit=200",
-        r#"{"results":[],"next_cursor":null}"#,
-    )]);
-    let output = run(
-        &["--output-format", "json", "list", "source:todoist"],
-        &base,
-    );
-    server.join().unwrap();
-    assert_success(&output);
-
-    let output = run(
-        &["--output-format", "json", "list", "source:all"],
-        "http://127.0.0.1:1",
-    );
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("not available"));
+fn source_filters_are_rejected() {
+    for filter in ["source:todoist", "src:todoist"] {
+        let output = run(
+            &["--output-format", "json", "list", filter],
+            "http://127.0.0.1:1",
+        );
+        assert!(
+            !output.status.success(),
+            "filter should be rejected: {filter}"
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains("not implemented yet"));
+    }
 }
 
 #[test]
@@ -145,7 +138,7 @@ fn text_agenda_keeps_overdue_and_upcoming_sections() {
 }
 
 #[test]
-fn text_agenda_uses_pkms_sectioned_table_rendering() {
+fn text_agenda_uses_sectioned_table_rendering() {
     let (base, server) = mock(vec![(
         "GET",
         "/tasks/filter?query=%21no%20date&limit=200",
@@ -248,17 +241,51 @@ fn http_logging_excludes_tokens_and_task_content() {
 }
 
 #[test]
-fn marker_and_show_keep_pkms_note_uuid_without_pkms_dependency() {
+fn descriptions_are_returned_as_task_bodies() {
     let (base, server) = mock(vec![(
         "GET",
         "/tasks/abc",
-        r#"{"id":"abc","content":"Linked","description":"context pkms:id:11111111-2222-4333-8444-555555555555","priority":1}"#,
+        r#"{"id":"abc","content":"Linked","description":"context identifier","priority":1}"#,
     )]);
-    let output = run(&["--output-format", "json", "todoist:abc", "show"], &base);
+    let output = run(&["--output-format", "json", "abc", "show"], &base);
     server.join().unwrap();
     assert_success(&output);
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(value["note_uuid"], "11111111-2222-4333-8444-555555555555");
+    let object = value.as_object().unwrap();
+    assert_eq!(object["body"], "context identifier");
+}
+
+#[test]
+fn unsupported_configuration_sections_are_rejected() {
+    let output = run_with_config(
+        &["info"],
+        "http://127.0.0.1:1",
+        "[legacy]\nroot = \"/tmp/notes\"\n",
+        &[],
+    );
+    assert!(!output.status.success());
+}
+
+#[test]
+fn unsupported_columns_are_rejected() {
+    let (base, server) = mock(vec![(
+        "GET",
+        "/tasks?limit=200",
+        r#"{"results":[{"id":"abc","content":"Task"}],"next_cursor":null}"#,
+    )]);
+    let output = run(&["list", "--columns", "Unknown"], &base);
+    server.join().unwrap();
+    assert!(!output.status.success());
+}
+
+#[test]
+fn prefixed_todoist_ids_are_rejected() {
+    let output = run(
+        &["--output-format", "json", "todoist:abc", "show"],
+        "http://127.0.0.1:1",
+    );
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("bare remote IDs"));
 }
 
 #[test]
@@ -307,7 +334,7 @@ fn quick_add_preserves_request_and_created_item_contract() {
     assert_success(&output);
     let value: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["created"], true);
-    assert_eq!(value["item"]["display_id"], "todoist:abc");
+    assert_eq!(value["item"]["display_id"], "abc");
 }
 
 #[test]
@@ -364,6 +391,8 @@ fn close_reopen_and_dry_run_preserve_semantics() {
     ]);
     let closed = run(&["--output-format", "json", "123", "done"], &base);
     assert_success(&closed);
+    let closed_value: Value = serde_json::from_slice(&closed.stdout).unwrap();
+    assert_eq!(closed_value["id"], "123");
     let reopened = run(&["--output-format", "json", "123", "state", "open"], &base);
     server.join().unwrap();
     assert_success(&reopened);
@@ -375,6 +404,7 @@ fn close_reopen_and_dry_run_preserve_semantics() {
     assert_success(&dry);
     let value: Value = serde_json::from_slice(&dry.stdout).unwrap();
     assert_eq!(value["dry_run"], true);
+    assert_eq!(value["id"], "123");
 }
 
 #[test]
@@ -421,7 +451,7 @@ fn modify_and_postpone_preserve_update_bodies() {
         &[
             "--output-format",
             "json",
-            "todoist:abc",
+            "abc",
             "mod",
             "title:New",
             "prio:A",
@@ -429,10 +459,9 @@ fn modify_and_postpone_preserve_update_bodies() {
         &base,
     );
     assert_success(&modified);
-    let postponed = run(
-        &["--output-format", "json", "todoist:abc", "postpone"],
-        &base,
-    );
+    let modified_value: Value = serde_json::from_slice(&modified.stdout).unwrap();
+    assert_eq!(modified_value["id"], "abc");
+    let postponed = run(&["--output-format", "json", "abc", "postpone"], &base);
     server.join().unwrap();
     assert_success(&postponed);
 }

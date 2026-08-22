@@ -4,7 +4,7 @@ use chrono::NaiveDate;
 use super::model::TaskItem;
 
 pub const TASK_SORT_FIELD_HELP: &str =
-    "priority, date, scheduled, deadline, file, source, state, task, title, or project";
+    "priority, date, scheduled, deadline, state, task, title, or project";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskSortField {
@@ -12,8 +12,6 @@ pub enum TaskSortField {
     Date,
     Scheduled,
     Deadline,
-    File,
-    Source,
     State,
     Task,
     Title,
@@ -27,8 +25,6 @@ impl TaskSortField {
             "date" => Ok(TaskSortField::Date),
             "scheduled" => Ok(TaskSortField::Scheduled),
             "deadline" => Ok(TaskSortField::Deadline),
-            "file" => Ok(TaskSortField::File),
-            "source" => Ok(TaskSortField::Source),
             "state" => Ok(TaskSortField::State),
             "task" => Ok(TaskSortField::Task),
             "title" => Ok(TaskSortField::Title),
@@ -95,8 +91,6 @@ pub fn sort_task_items(items: &mut [TaskItem], fields: &[TaskSortField]) {
                 TaskSortField::Date => a.effective_date().cmp(&b.effective_date()),
                 TaskSortField::Scheduled => a.scheduled_date_str().cmp(&b.scheduled_date_str()),
                 TaskSortField::Deadline => a.deadline_date_str().cmp(&b.deadline_date_str()),
-                TaskSortField::File => a.note_title.cmp(&b.note_title),
-                TaskSortField::Source => a.source.as_str().cmp(b.source.as_str()),
                 TaskSortField::State => a.state.cmp(&b.state),
                 TaskSortField::Task | TaskSortField::Title => a.title.cmp(&b.title),
                 TaskSortField::Project => a.project.cmp(&b.project),
@@ -105,10 +99,8 @@ pub fn sort_task_items(items: &mut [TaskItem], fields: &[TaskSortField]) {
                 return ord;
             }
         }
-        a.source
-            .as_str()
-            .cmp(b.source.as_str())
-            .then_with(|| a.source_id.cmp(&b.source_id))
+        a.display_id
+            .cmp(&b.display_id)
             .then_with(|| a.title.cmp(&b.title))
     });
 }

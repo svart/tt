@@ -41,8 +41,6 @@ fn provider_config(config: &ResolvedConfig) -> Result<provider::TodoistProviderC
         token: config.token()?,
         api_base_url: config.api_base_url.clone(),
         default_filter: config.default_filter.clone(),
-        pkms_command: config.pkms_command.clone(),
-        pkms_db_root: config.pkms_db_root.clone(),
     })
 }
 
@@ -291,7 +289,7 @@ fn run_metadata(
 ) -> Result<ExitCode> {
     let parsed = parse_task_filters_on(filters, clock.today)?;
     if parsed.has_criteria() {
-        bail!("Task metadata commands only accept source filters.");
+        bail!("Task metadata commands do not accept task criteria filters.");
     }
     let rows = if mode == "projects" {
         provider::project_rows(&provider_config(config)?)?
@@ -417,7 +415,6 @@ enum Column {
     Prio,
     Tags,
     Project,
-    Note,
     Heading,
 }
 
@@ -431,10 +428,9 @@ impl Column {
             "prio" | "priority" => Ok(Self::Prio),
             "tags" => Ok(Self::Tags),
             "project" => Ok(Self::Project),
-            "note" => Ok(Self::Note),
             "heading" | "title" => Ok(Self::Heading),
             other => bail!(
-                "Unknown task column '{other}'. Use Id,Date,State,Type,Prio,Tags,Project,Note,Heading."
+                "Unknown task column '{other}'. Use Id,Date,State,Type,Prio,Tags,Project,Heading."
             ),
         }
     }
@@ -448,7 +444,6 @@ impl Column {
             Self::Prio => "Prio",
             Self::Tags => "Tags",
             Self::Project => "Project",
-            Self::Note => "Note",
             Self::Heading => "Heading",
         }
     }
@@ -463,7 +458,7 @@ impl Column {
     fn wrap_weight(self) -> usize {
         match self {
             Self::Tags => 20,
-            Self::Project | Self::Note => 35,
+            Self::Project => 35,
             Self::Heading => 45,
             _ => 0,
         }
@@ -603,7 +598,7 @@ fn apply_column_selection(raw: &str, defaults: &[Column]) -> Result<Vec<Column>>
 
 fn cell(item: &TaskItem, column: Column) -> String {
     match column {
-        Column::Id => item.source_id.clone(),
+        Column::Id => item.display_id.clone(),
         Column::Date => format_item_date(item),
         Column::State => item.state.as_deref().unwrap_or("").to_string(),
         Column::Type => match (item.scheduled.is_some(), item.deadline.is_some()) {
@@ -618,7 +613,6 @@ fn cell(item: &TaskItem, column: Column) -> String {
             .unwrap_or_default(),
         Column::Tags => item.tags.join(", "),
         Column::Project => item.project.clone().unwrap_or_default(),
-        Column::Note => item.note_title.clone().unwrap_or_default(),
         Column::Heading => item.title.clone(),
     }
 }
@@ -676,14 +670,8 @@ fn remote_id(raw: &str) -> Result<&str> {
     if raw.chars().any(char::is_whitespace) {
         bail!("Todoist task ID cannot contain whitespace");
     }
-    if let Some(id) = raw.strip_prefix("todoist:") {
-        if id.is_empty() {
-            bail!("Todoist task ID cannot be empty");
-        }
-        return Ok(id);
-    }
     if raw.contains(':') {
-        bail!("tt accepts bare Todoist task IDs or todoist:<remote-id>");
+        bail!("Todoist task IDs must be bare remote IDs");
     }
     Ok(raw)
 }

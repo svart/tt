@@ -13,9 +13,7 @@ pub use common::{
 };
 pub use filter::{TaskFilters, parse_task_filters_on};
 pub use id::TaskId;
-pub use model::{
-    TaskDate, TaskDateValue, TaskItem, TaskPriority, TaskSourceKind, TaskState, TaskStatus,
-};
+pub use model::{TaskDate, TaskDateValue, TaskItem, TaskPriority, TaskState, TaskStatus};
 pub use modifiers::TaskModifierSpec;
 
 use crate::cli::{Command, TaskAgendaArgs, TaskAgendaCommand, TaskShortcutArgs, TaskUpcomingArgs};

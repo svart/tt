@@ -3,8 +3,7 @@ use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 
 #[cfg(test)]
 use super::clock::TaskClock;
-use super::id::TaskId;
-use super::model::{TaskDateValue, TaskPriority, TaskSourceKind, TaskState};
+use super::model::{TaskDateValue, TaskPriority};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskDateArg {
@@ -46,23 +45,6 @@ impl TaskPriorityArg {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TaskDependencyArg {
-    Set(TaskId),
-    Clear,
-}
-
-impl TaskDependencyArg {
-    fn parse(value: &str) -> Result<Self> {
-        let value = value.trim();
-        if value.is_empty() {
-            Ok(TaskDependencyArg::Clear)
-        } else {
-            value.parse().map(TaskDependencyArg::Set)
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TaskModifierMode {
     Add,
@@ -84,17 +66,13 @@ impl TaskModifierMode {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TaskModifierSpec {
-    pub source: Option<TaskSourceKind>,
     pub project: Option<String>,
     pub title: Option<String>,
     pub due: Option<TaskDateArg>,
     pub deadline: Option<TaskDateArg>,
     pub labels: Option<Vec<String>>,
     pub priority: Option<TaskPriorityArg>,
-    pub state: Option<TaskState>,
     pub description: Option<String>,
-    pub note: Option<String>,
-    pub dependency: Option<TaskDependencyArg>,
     pub text: Option<String>,
 }
 
@@ -145,11 +123,6 @@ impl TaskModifierSpec {
         Ok(spec)
     }
 
-    #[cfg(test)]
-    pub fn source_or_default(&self) -> TaskSourceKind {
-        self.source.unwrap_or(TaskSourceKind::Todoist)
-    }
-
     pub fn labels(&self) -> &[String] {
         match self.labels.as_deref() {
             Some(labels) => labels,
@@ -169,14 +142,7 @@ fn apply_modifier(
     };
     let key = key.trim().to_ascii_lowercase();
     let value = value.trim();
-    if key == "status" {
-        bail!("task modifier status: was renamed to state:");
-    }
-
     match resolve_modifier_key(&key)? {
-        Some(ModifierKey::Source) => {
-            set_once(&mut spec.source, "source", value.parse()?)?;
-        }
         Some(ModifierKey::Title) => {
             set_once(&mut spec.title, "title", value.to_string())?;
         }
@@ -209,21 +175,8 @@ fn apply_modifier(
                 TaskPriorityArg::parse(value)?,
             )?;
         }
-        Some(ModifierKey::State) => {
-            set_once(&mut spec.state, "state", TaskState::new(value))?;
-        }
         Some(ModifierKey::Description) => {
             set_once(&mut spec.description, "description", value.to_string())?;
-        }
-        Some(ModifierKey::Note) => {
-            set_once(&mut spec.note, "note", value.to_string())?;
-        }
-        Some(ModifierKey::Dependency) => {
-            set_once(
-                &mut spec.dependency,
-                "dep",
-                TaskDependencyArg::parse(value)?,
-            )?;
         }
         None => return Ok(false),
     }
@@ -232,40 +185,30 @@ fn apply_modifier(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ModifierKey {
-    Source,
     Title,
     Labels,
     Due,
     Deadline,
     Project,
     Priority,
-    State,
     Description,
-    Note,
-    Dependency,
 }
 
 impl ModifierKey {
     fn name(self) -> &'static str {
         match self {
-            ModifierKey::Source => "source",
             ModifierKey::Title => "title",
             ModifierKey::Labels => "tag",
             ModifierKey::Due => "schedule",
             ModifierKey::Deadline => "deadline",
             ModifierKey::Project => "project",
             ModifierKey::Priority => "priority",
-            ModifierKey::State => "state",
             ModifierKey::Description => "description",
-            ModifierKey::Note => "note",
-            ModifierKey::Dependency => "dep",
         }
     }
 }
 
 const MODIFIER_KEYS: &[(&str, ModifierKey)] = &[
-    ("source", ModifierKey::Source),
-    ("src", ModifierKey::Source),
     ("title", ModifierKey::Title),
     ("tag", ModifierKey::Labels),
     ("tags", ModifierKey::Labels),
@@ -284,13 +227,9 @@ const MODIFIER_KEYS: &[(&str, ModifierKey)] = &[
     ("priority", ModifierKey::Priority),
     ("prio", ModifierKey::Priority),
     ("pri", ModifierKey::Priority),
-    ("state", ModifierKey::State),
     ("description", ModifierKey::Description),
     ("desc", ModifierKey::Description),
     ("body", ModifierKey::Description),
-    ("note", ModifierKey::Note),
-    ("dep", ModifierKey::Dependency),
-    ("depend", ModifierKey::Dependency),
 ];
 
 fn resolve_modifier_key(key: &str) -> Result<Option<ModifierKey>> {
@@ -488,7 +427,6 @@ mod tests {
     #[test]
     fn parses_structured_task_add_tokens() {
         let spec = TaskModifierSpec::parse(&tokens(&[
-            "source:todoist",
             "title:Call Alice",
             "tag:phone,urgent",
             "sch:2026-05-27",
@@ -496,12 +434,9 @@ mod tests {
             "prio:A",
             "project:Inbox",
             "desc:Follow up",
-            "state:waiting",
-            "depend:2",
         ]))
         .unwrap();
 
-        assert_eq!(spec.source.map(|source| source.as_str()), Some("todoist"));
         assert_eq!(spec.title.as_deref(), Some("Call Alice"));
         assert_eq!(
             spec.labels,
@@ -512,11 +447,6 @@ mod tests {
         assert_eq!(spec.priority, Some(TaskPriorityArg::Set(TaskPriority::A)));
         assert_eq!(spec.project.as_deref(), Some("Inbox"));
         assert_eq!(spec.description.as_deref(), Some("Follow up"));
-        assert_eq!(spec.state.as_deref(), Some("waiting"));
-        assert_eq!(
-            spec.dependency,
-            Some(TaskDependencyArg::Set(crate::task::id::TaskId::Pkms(2)))
-        );
     }
 
     #[test]
@@ -545,21 +475,8 @@ mod tests {
     }
 
     #[test]
-    fn parses_dependency_modifiers_as_typed_values() {
-        let spec = TaskModifierSpec::parse_mod(&tokens(&["dep:p2"])).unwrap();
-        assert_eq!(
-            spec.dependency,
-            Some(TaskDependencyArg::Set(crate::task::id::TaskId::Pkms(2)))
-        );
-
-        let spec = TaskModifierSpec::parse_mod(&tokens(&["dep:"])).unwrap();
-        assert_eq!(spec.dependency, Some(TaskDependencyArg::Clear));
-    }
-
-    #[test]
     fn parses_unambiguous_modifier_key_prefixes() {
         let spec = TaskModifierSpec::parse(&tokens(&[
-            "sou:todoist",
             "tit:Call Alice",
             "ta:phone,urgent",
             "sche:2026-05-27",
@@ -567,11 +484,9 @@ mod tests {
             "pro:Inbox",
             "prior:A",
             "descr:Follow up",
-            "not:Project Note",
         ]))
         .unwrap();
 
-        assert_eq!(spec.source.map(|source| source.as_str()), Some("todoist"));
         assert_eq!(spec.title.as_deref(), Some("Call Alice"));
         assert_eq!(
             spec.labels,
@@ -582,7 +497,6 @@ mod tests {
         assert_eq!(spec.project.as_deref(), Some("Inbox"));
         assert_eq!(spec.priority, Some(TaskPriorityArg::Set(TaskPriority::A)));
         assert_eq!(spec.description.as_deref(), Some("Follow up"));
-        assert_eq!(spec.note.as_deref(), Some("Project Note"));
     }
 
     #[test]
@@ -597,7 +511,6 @@ mod tests {
     #[test]
     fn keeps_plain_words_as_task_text() {
         let spec = TaskModifierSpec::parse(&tokens(&["Call", "Alice", "tag:phone"])).unwrap();
-        assert_eq!(spec.source_or_default(), TaskSourceKind::Todoist);
         assert_eq!(spec.text.as_deref(), Some("Call Alice"));
         assert_eq!(spec.labels, Some(vec!["phone".to_string()]));
     }
@@ -620,15 +533,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_legacy_status_modifier_for_task_add() {
-        let err = TaskModifierSpec::parse(&tokens(&["status:waiting"])).unwrap_err();
-        assert!(err.to_string().contains("state:"));
-    }
-
-    #[test]
-    fn rejects_legacy_status_modifier_for_task_mod() {
-        let err = TaskModifierSpec::parse_mod(&tokens(&["status:waiting"])).unwrap_err();
-        assert!(err.to_string().contains("state:"));
+    fn rejects_local_only_modifiers() {
+        for token in ["source:todoist", "state:waiting", "note:text", "dep:2"] {
+            assert!(
+                TaskModifierSpec::parse_mod(&tokens(&[token])).is_err(),
+                "{token}"
+            );
+        }
     }
 
     #[test]

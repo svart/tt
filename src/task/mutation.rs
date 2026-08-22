@@ -1,17 +1,8 @@
 use super::model::{TaskDateValue, TaskItem, TaskProperty};
 use super::modifiers::{TaskDateArg, TaskModifierSpec, parse_task_date_arg_on};
-use anyhow::{Result, bail};
+use anyhow::Result;
 use chrono::NaiveDate;
 use serde::Serialize;
-
-pub fn validate_mod_source(spec: &TaskModifierSpec) -> Result<()> {
-    if let Some(source) = spec.source
-        && source.as_str() != "todoist"
-    {
-        bail!("Task source cannot be changed by task mod.");
-    }
-    Ok(())
-}
 
 pub fn mod_title(spec: &TaskModifierSpec) -> Result<Option<String>> {
     Ok(spec

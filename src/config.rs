@@ -1,5 +1,5 @@
 use crate::output::OutputContext;
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
@@ -9,24 +9,14 @@ use std::path::PathBuf;
 struct FileConfig {
     todoist: Option<TodoistConfig>,
     columns: Option<ColumnsConfig>,
-    pkms: Option<PkmsConfig>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TodoistConfig {
-    #[serde(default)]
-    enabled: bool,
     token: Option<String>,
     token_env: Option<String>,
     default_filter: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PkmsConfig {
-    command: Option<PathBuf>,
-    db_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -50,8 +40,6 @@ pub struct ResolvedConfig {
     pub default_filter: Option<String>,
     task_columns: Option<Vec<String>>,
     agenda_columns: Option<Vec<String>>,
-    pub pkms_command: Option<PathBuf>,
-    pub pkms_db_root: Option<PathBuf>,
     pub config_path: PathBuf,
 }
 
@@ -81,7 +69,6 @@ impl ResolvedConfig {
         let api_base_url = std::env::var("TT_TODOIST_API_BASE_URL")
             .ok()
             .filter(|value| !value.trim().is_empty())
-            .or_else(|| std::env::var("PKMS_TODOIST_API_BASE_URL").ok())
             .unwrap_or_else(|| "https://api.todoist.com/api/v1".to_string());
         let (task_columns, agenda_columns) = match file.columns {
             Some(ColumnsConfig::Global(columns)) => (Some(columns.clone()), Some(columns)),
@@ -90,23 +77,12 @@ impl ResolvedConfig {
                 .unwrap_or_default(),
             None => (None, None),
         };
-        let _ = todoist.enabled; // accepted so an existing PKMS Todoist section can be copied.
-        let pkms = file.pkms.unwrap_or_default();
-        let pkms_db_root = std::env::var_os("TT_PKMS_DB_ROOT")
-            .or_else(|| std::env::var_os("PKMS_DB_ROOT"))
-            .map(PathBuf::from)
-            .or(pkms.db_root);
-        let pkms_command = pkms_db_root
-            .as_ref()
-            .map(|_| pkms.command.unwrap_or_else(|| PathBuf::from("pkms")));
         Ok(Self {
             token,
             api_base_url,
             default_filter: todoist.default_filter,
             task_columns,
             agenda_columns,
-            pkms_command,
-            pkms_db_root,
             config_path,
         })
     }
@@ -162,15 +138,5 @@ pub fn print_info(config: &ResolvedConfig, output: &OutputContext) -> Result<()>
         Ok(())
     } else {
         output.print_one(&info)
-    }
-}
-
-pub fn require_todoist_source(value: &str) -> Result<()> {
-    match value.to_ascii_lowercase().as_str() {
-        "todoist" => Ok(()),
-        "pkms" | "all" => bail!(
-            "tt manages Todoist tasks only; source:{value} is not available. Use pkms for local tasks."
-        ),
-        _ => bail!("Unknown task source '{value}'. Use source:todoist."),
     }
 }

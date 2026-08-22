@@ -3,39 +3,6 @@ use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use serde::{Serialize, Serializer};
 use std::fmt;
 use std::ops::Deref;
-use std::path::PathBuf;
-use std::str::FromStr;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TaskSourceKind {
-    Todoist,
-}
-
-impl TaskSourceKind {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            TaskSourceKind::Todoist => "todoist",
-        }
-    }
-}
-
-impl fmt::Display for TaskSourceKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for TaskSourceKind {
-    type Err = anyhow::Error;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "todoist" => Ok(TaskSourceKind::Todoist),
-            _ => anyhow::bail!("Unknown task source '{value}'. Use todoist."),
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -266,8 +233,6 @@ pub struct TaskDate {
 pub struct TaskItem {
     pub id: TaskId,
     pub display_id: String,
-    pub source: TaskSourceKind,
-    pub source_id: String,
     pub title: String,
     pub body: Option<String>,
     pub status: TaskStatus,
@@ -278,14 +243,6 @@ pub struct TaskItem {
     pub tags: Vec<String>,
     pub project: Option<String>,
     pub project_id: Option<String>,
-    pub note_title: Option<String>,
-    pub note_uuid: Option<String>,
-    pub path: Option<PathBuf>,
-    pub has_agenda_tag: Option<bool>,
-    pub is_daily_file: bool,
-    pub daily_file_date: Option<TaskDateValue>,
-    pub heading_level: Option<usize>,
-    pub line_number: Option<usize>,
     pub url: Option<String>,
     pub is_overdue: bool,
 }
@@ -313,18 +270,9 @@ impl TaskItem {
             .map(TaskDateValue::as_str)
     }
 
-    pub fn implicit_daily_file_date(&self) -> Option<&str> {
-        if self.scheduled.is_none() && self.deadline.is_none() {
-            self.daily_file_date.as_ref().map(TaskDateValue::as_str)
-        } else {
-            None
-        }
-    }
-
     pub fn effective_date(&self) -> Option<&str> {
         self.scheduled_date_str()
             .or_else(|| self.deadline_date_str())
-            .or_else(|| self.implicit_daily_file_date())
     }
 
     pub fn datetimes(&self) -> Vec<NaiveDateTime> {
@@ -341,13 +289,7 @@ impl TaskItem {
     }
 
     pub fn dates(&self) -> Vec<NaiveDate> {
-        let mut dates: Vec<NaiveDate> = self.datetimes().into_iter().map(|dt| dt.date()).collect();
-        if let Some(daily_file_date) = self.implicit_daily_file_date()
-            && let Ok(date) = NaiveDate::parse_from_str(daily_file_date, "%Y-%m-%d")
-        {
-            dates.push(date);
-        }
-        dates
+        self.datetimes().into_iter().map(|dt| dt.date()).collect()
     }
 
     pub fn is_overdue_on(&self, today: NaiveDate) -> bool {

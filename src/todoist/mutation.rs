@@ -8,7 +8,6 @@ use crate::task::model::{TaskItem, TaskPriority, TaskProperty};
 use crate::task::modifiers::{TaskDateArg, TaskModifierSpec, TaskPriorityArg};
 use crate::task::mutation::{
     TaskModChange, TaskModOutput, mod_date, mod_optional_text, mod_title, parse_mutation_due_date,
-    validate_mod_source,
 };
 use anyhow::{Result, bail};
 use serde::Serialize;
@@ -45,15 +44,6 @@ pub fn add_todoist_task(
     config: &TodoistProviderConfig,
     spec: &TaskModifierSpec,
 ) -> Result<TaskItem> {
-    if spec.state.is_some() {
-        bail!("state is available only for PKMS task creation.");
-    }
-    if spec.dependency.is_some() {
-        bail!("dep is available only for PKMS task creation.");
-    }
-    if spec.note.is_some() {
-        bail!("note is available only for PKMS task creation.");
-    }
     if is_structured_add(spec) {
         return create_structured_task(config, spec);
     }
@@ -66,17 +56,6 @@ pub fn mod_todoist_task(
     spec: &TaskModifierSpec,
 ) -> Result<TaskModOutput> {
     use anyhow::Context;
-
-    validate_mod_source(spec)?;
-    if spec.state.is_some() {
-        bail!("state is available only for PKMS task modification.");
-    }
-    if spec.note.is_some() {
-        bail!("note is available only for PKMS task creation.");
-    }
-    if spec.dependency.is_some() {
-        bail!("dep is available only for PKMS task creation.");
-    }
 
     let client = TodoistClient::with_base_url(config.api_base_url.clone(), config.token.clone());
     let existing = client.get_task(id)?;
@@ -190,7 +169,7 @@ pub fn mod_todoist_task(
     if changes.is_empty() {
         return Ok(TaskModOutput {
             changed: false,
-            id: format!("todoist:{id}"),
+            id: id.to_string(),
             changes,
             item: None,
         });
@@ -199,11 +178,10 @@ pub fn mod_todoist_task(
     client.update_task(id, &serde_json::Value::Object(request))?;
     let task = client.get_task(id)?;
     let metadata = metadata_for_task(&client, &task)?.or(metadata);
-    let mut item = task_to_item_with_metadata(task, metadata.as_ref());
-    super::provider::enrich_items(config, std::slice::from_mut(&mut item));
+    let item = task_to_item_with_metadata(task, metadata.as_ref());
     Ok(TaskModOutput {
         changed: true,
-        id: format!("todoist:{id}"),
+        id: id.to_string(),
         changes,
         item: Some(item),
     })
@@ -223,7 +201,7 @@ pub fn postpone_todoist_task(
         .and_then(|due| due.is_recurring)
         .unwrap_or(false);
     if !is_recurring {
-        bail!("Todoist task todoist:{id} is not recurring");
+        bail!("Todoist task {id} is not recurring");
     }
     let update = match to {
         Some(to) => {
@@ -233,15 +211,13 @@ pub fn postpone_todoist_task(
             let due = existing
                 .due
                 .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("Todoist task todoist:{id} has no due date"))?;
+                .ok_or_else(|| anyhow::anyhow!("Todoist task {id} has no due date"))?;
             let due_string = due
                 .string
                 .as_deref()
                 .filter(|value| !value.trim().is_empty())
                 .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "Todoist recurring task todoist:{id} has no recurrence expression"
-                    )
+                    anyhow::anyhow!("Todoist recurring task {id} has no recurrence expression")
                 })?;
             let mut update = serde_json::json!({ "due_string": due_string });
             if let Some(lang) = due.lang.as_deref()
@@ -255,8 +231,7 @@ pub fn postpone_todoist_task(
     client.update_task(id, &update)?;
     let task = client.get_task(id)?;
     let metadata = metadata_for_task(&client, &task)?;
-    let mut item = task_to_item_with_metadata(task, metadata.as_ref());
-    super::provider::enrich_items(config, std::slice::from_mut(&mut item));
+    let item = task_to_item_with_metadata(task, metadata.as_ref());
     Ok(item)
 }
 
@@ -273,7 +248,7 @@ pub fn close_todoist_task(
 
     Ok(TodoistDoneOutput {
         source: "todoist",
-        id: format!("todoist:{id}"),
+        id: id.to_string(),
         remote_id: id.to_string(),
         completed: !dry_run,
         dry_run,
@@ -286,16 +261,13 @@ fn reopen_todoist_task(
     dry_run: bool,
 ) -> Result<TodoistStateOutput> {
     if dry_run {
-        return Ok(TodoistStateOutput::OpenDryRun {
-            id: format!("todoist:{id}"),
-        });
+        return Ok(TodoistStateOutput::OpenDryRun { id: id.to_string() });
     }
     let client = TodoistClient::with_base_url(config.api_base_url.clone(), config.token.clone());
     client.reopen_task(id)?;
     let task = client.get_task(id)?;
     let metadata = metadata_for_task(&client, &task)?;
-    let mut item = task_to_item_with_metadata(task, metadata.as_ref());
-    super::provider::enrich_items(config, std::slice::from_mut(&mut item));
+    let item = task_to_item_with_metadata(task, metadata.as_ref());
     Ok(TodoistStateOutput::Opened(Box::new(item)))
 }
 
@@ -343,8 +315,7 @@ fn create_structured_task(
     };
 
     let task = client.create_task(&request)?;
-    let mut item = task_to_item_with_metadata(task, Some(&metadata));
-    super::provider::enrich_items(config, std::slice::from_mut(&mut item));
+    let item = task_to_item_with_metadata(task, Some(&metadata));
     Ok(item)
 }
 
@@ -360,8 +331,7 @@ fn quick_add_task(config: &TodoistProviderConfig, spec: &TaskModifierSpec) -> Re
     let id = created_task_id(&response)?;
     let task = client.get_task(&id)?;
     let metadata = TodoistMetadata::new(client.list_projects()?);
-    let mut item = task_to_item_with_metadata(task, Some(&metadata));
-    super::provider::enrich_items(config, std::slice::from_mut(&mut item));
+    let item = task_to_item_with_metadata(task, Some(&metadata));
     Ok(item)
 }
 

@@ -1,12 +1,9 @@
-use crate::task::{
-    TaskDate, TaskDateValue, TaskId, TaskItem, TaskPriority, TaskSourceKind, TaskState, TaskStatus,
-};
+use crate::task::{TaskDate, TaskDateValue, TaskId, TaskItem, TaskPriority, TaskState, TaskStatus};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 const HTTP_LOG_TARGET: &str = "tt::todoist::http";
-const PKMS_NOTE_MARKER_PREFIX: &str = "pkms:id:";
 
 pub struct TodoistClient {
     base_url: String,
@@ -102,23 +99,6 @@ impl TodoistMetadata {
                 "Todoist project name '{value}' matches multiple projects; use the project id"
             ),
         }
-    }
-}
-
-pub fn pkms_note_marker_uuid(description: &str) -> Option<String> {
-    description.split_whitespace().find_map(|part| {
-        part.strip_prefix(PKMS_NOTE_MARKER_PREFIX)
-            .filter(|uuid| !uuid.is_empty())
-            .map(str::to_string)
-    })
-}
-
-pub fn enrich_items_with_note_markers(items: &mut [TaskItem]) {
-    for item in items {
-        let Some(uuid) = item.body.as_deref().and_then(pkms_note_marker_uuid) else {
-            continue;
-        };
-        item.note_uuid = Some(uuid);
     }
 }
 
@@ -333,9 +313,11 @@ pub fn task_to_item_with_metadata(
     task: TodoistTask,
     metadata: Option<&TodoistMetadata>,
 ) -> TaskItem {
-    let id = TaskId::Todoist(task.id);
+    let id = task
+        .id
+        .parse::<TaskId>()
+        .expect("Todoist returned an invalid task ID");
     let display_id = id.display_id();
-    let source_id = id.source_id();
     let project_id = task.project_id;
     let project = project_id.as_ref().map(|id| {
         metadata
@@ -346,8 +328,6 @@ pub fn task_to_item_with_metadata(
     TaskItem {
         id,
         display_id,
-        source: TaskSourceKind::Todoist,
-        source_id,
         title: task.content,
         body: non_empty(task.description),
         status: TaskStatus::Open,
@@ -362,14 +342,6 @@ pub fn task_to_item_with_metadata(
         tags: task.labels,
         project,
         project_id,
-        note_title: None,
-        note_uuid: None,
-        path: None,
-        has_agenda_tag: None,
-        is_daily_file: false,
-        daily_file_date: None,
-        heading_level: None,
-        line_number: None,
         url: task.url,
         is_overdue: false,
     }

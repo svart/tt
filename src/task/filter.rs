@@ -42,14 +42,6 @@ pub fn parse_task_filters_on(filters: &[String], today: NaiveDate) -> Result<Tas
     let mut todoist_filter = None;
     let mut criteria = TaskFilterCriteria::default();
     for filter in filters {
-        if let Some(value) = filter
-            .strip_prefix("source:")
-            .or_else(|| filter.strip_prefix("src:"))
-        {
-            crate::config::require_todoist_source(value)?;
-            continue;
-        }
-
         if let Some(value) = filter.strip_prefix("todoist.filter:") {
             todoist_filter = Some(unquote(value).to_string());
             continue;
@@ -76,7 +68,6 @@ pub fn parse_task_filters_on(filters: &[String], today: NaiveDate) -> Result<Tas
                 "date" => criteria.date = Some(parse_date_filter(&value, today)?),
                 "after" => criteria.after = Some(parse_datetime_filter("after", &value, today)?),
                 "before" => criteria.before = Some(parse_datetime_filter("before", &value, today)?),
-                "scope" => bail!("scope: is available only for local PKMS tasks"),
                 "project" => criteria.project = Some(TextFilterCriteria::parse(&value)),
                 _ => bail!("Task filter '{filter}' is not implemented yet"),
             }
@@ -417,23 +408,14 @@ mod tests {
     }
 
     #[test]
-    fn parses_source_aliases() {
-        assert!(parse_task_filters(&["src:pkms".to_string()]).is_err());
-        assert!(parse_task_filters(&["source:todoist".to_string()]).is_ok());
-    }
-
-    #[test]
-    fn repeated_todoist_sources_are_accepted() {
-        assert!(
-            parse_task_filters(&["source:todoist".to_string(), "source:todoist".to_string()])
-                .is_ok()
-        );
+    fn rejects_source_filters() {
+        assert!(parse_task_filters(&["source:todoist".to_string()]).is_err());
+        assert!(parse_task_filters(&["src:todoist".to_string()]).is_err());
     }
 
     #[test]
     fn rejects_unknown_filters_initially() {
         assert!(parse_task_filters(&["unknown:value".to_string()]).is_err());
-        assert!(parse_task_filters(&["source:remote".to_string()]).is_err());
     }
 
     #[test]
@@ -626,23 +608,13 @@ mod tests {
 
     #[test]
     fn parses_todoist_filter() {
-        let filters = parse_task_filters(&[
-            "source:todoist".to_string(),
-            "todoist.filter:\"today | overdue\"".to_string(),
-        ])
-        .unwrap();
+        let filters =
+            parse_task_filters(&["todoist.filter:\"today | overdue\"".to_string()]).unwrap();
         assert_eq!(filters.todoist_filter.as_deref(), Some("today | overdue"));
     }
 
     #[test]
-    fn accepts_todoist_filter_without_source_and_rejects_pkms_source() {
+    fn accepts_todoist_filter_without_source_filter() {
         assert!(parse_task_filters(&["todoist.filter:today".to_string()]).is_ok());
-        assert!(
-            parse_task_filters(&[
-                "source:pkms".to_string(),
-                "todoist.filter:today".to_string()
-            ])
-            .is_err()
-        );
     }
 }

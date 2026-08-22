@@ -48,7 +48,7 @@ pub struct TaskTableArgs {
     #[arg(
         long,
         value_name = "COLS",
-        help = "Comma-separated column names, or +/- adjustments: Id,Date,State,Type,Prio,Tags,Project,Note,Heading"
+        help = "Comma-separated column names, or +/- adjustments: Id,Date,State,Type,Prio,Tags,Project,Heading"
     )]
     pub columns: Option<String>,
 }

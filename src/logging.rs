@@ -4,9 +4,7 @@ const HTTP_DIRECTIVE: &str = "tt::todoist::http=debug";
 
 pub fn init() {
     let log = std::env::var("TT_LOG").ok();
-    let http = std::env::var("TT_LOG_HTTP")
-        .ok()
-        .or_else(|| std::env::var("PKMS_LOG_HTTP").ok());
+    let http = std::env::var("TT_LOG_HTTP").ok();
     let Some(filter) = log_filter(log.as_deref(), http.as_deref()) else {
         return;
     };

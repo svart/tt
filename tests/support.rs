@@ -26,8 +26,6 @@ pub fn run_with_env(args: &[&str], base_url: &str, env: &[(&str, &str)]) -> Outp
         .env("TT_CONFIG", config_path)
         .env("TODOIST_API_TOKEN", "test-token")
         .env("TT_TODOIST_API_BASE_URL", base_url)
-        .env_remove("TT_PKMS_DB_ROOT")
-        .env_remove("PKMS_DB_ROOT")
         .env("COLUMNS", "120");
     for (key, value) in env {
         command.env(key, value);
@@ -44,9 +42,7 @@ pub fn run_with_config_token(args: &[&str], base_url: &str) -> Output {
         .args(args)
         .env("TT_CONFIG", config_path)
         .env_remove("TODOIST_API_TOKEN")
-        .env("TT_TODOIST_API_BASE_URL", base_url)
-        .env_remove("TT_PKMS_DB_ROOT")
-        .env_remove("PKMS_DB_ROOT");
+        .env("TT_TODOIST_API_BASE_URL", base_url);
     output_with_timeout(&mut command)
 }
 
@@ -63,9 +59,7 @@ pub fn run_with_config(
     command
         .args(args)
         .env("TT_CONFIG", config_path)
-        .env("TT_TODOIST_API_BASE_URL", base_url)
-        .env_remove("TT_PKMS_DB_ROOT")
-        .env_remove("PKMS_DB_ROOT");
+        .env("TT_TODOIST_API_BASE_URL", base_url);
     for (key, value) in env {
         command.env(key, value);
     }
