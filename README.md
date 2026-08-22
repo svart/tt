@@ -2,6 +2,23 @@
 
 `tt` is a stateless command-line client for Todoist tasks.
 
+## How it works
+
+`tt` talks directly to Todoist’s API and does not maintain a local task
+database. For task-listing commands, processing happens in this order:
+
+1. `todoist.filter:<query>` and configured default filters are sent to
+   Todoist and applied by the API. Agenda and inbox views also add their
+   built-in Todoist filter at this stage.
+2. Local criteria such as `state:`, `tags:`, `date:`, `after:`, `before:`,
+   `prio:`, and `project:` are applied to the returned tasks.
+3. Agenda window selection, if requested, is applied locally.
+4. Results are sorted, limited, and rendered as text or JSON.
+
+Add, modify, complete, and postpone commands send changes to Todoist
+immediately; use `--dry-run` where supported to inspect an action without
+changing the task.
+
 ## Install
 
 ```bash
