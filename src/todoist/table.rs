@@ -78,7 +78,9 @@ pub(super) fn render_sectioned_text_table(
 
 fn agenda_item_ranges(section_rows: &[usize]) -> Vec<std::ops::Range<usize>> {
     section_rows
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .filter(|pair| pair[0] + 1 < pair[1])
         .map(|pair| pair[0] + 1..pair[1])
         .collect()
