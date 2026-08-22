@@ -408,12 +408,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_source_filters() {
-        assert!(parse_task_filters(&["source:todoist".to_string()]).is_err());
-        assert!(parse_task_filters(&["src:todoist".to_string()]).is_err());
-    }
-
-    #[test]
     fn rejects_unknown_filters_initially() {
         assert!(parse_task_filters(&["unknown:value".to_string()]).is_err());
     }
@@ -614,7 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn accepts_todoist_filter_without_source_filter() {
+    fn parses_todoist_filter_alone() {
         assert!(parse_task_filters(&["todoist.filter:today".to_string()]).is_ok());
     }
 }

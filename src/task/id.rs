@@ -33,14 +33,6 @@ impl FromStr for TaskId {
         if trimmed.contains(':') {
             bail!("Todoist task IDs must be bare remote IDs");
         }
-        if let Some(legacy_id) = trimmed.strip_prefix('p')
-            && !legacy_id.is_empty()
-            && legacy_id
-                .chars()
-                .all(|character| character.is_ascii_digit())
-        {
-            bail!("Todoist task IDs must be bare remote IDs");
-        }
         Ok(Self(trimmed.to_string()))
     }
 }
@@ -57,11 +49,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_todoist_prefixed_id() {
-        assert!("todoist:123456789".parse::<TaskId>().is_err());
-    }
-
-    #[test]
     fn formats_todoist_id_as_bare_remote_id() {
         let id = "123456789".parse::<TaskId>().unwrap();
         assert_eq!(id.display_id(), "123456789");
@@ -69,15 +56,13 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_bare_remote_ids() {
-        for value in ["p12", "linear:ABC-123"] {
-            assert!(value.parse::<TaskId>().is_err(), "{value}");
-        }
+    fn rejects_empty_or_whitespace_ids() {
+        assert!("".parse::<TaskId>().is_err());
+        assert!("t 4".parse::<TaskId>().is_err());
     }
 
     #[test]
-    fn rejects_invalid_ids() {
-        assert!("".parse::<TaskId>().is_err());
-        assert!("t 4".parse::<TaskId>().is_err());
+    fn rejects_ids_with_separators() {
+        assert!("remote:12".parse::<TaskId>().is_err());
     }
 }

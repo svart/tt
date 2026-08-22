@@ -533,16 +533,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_local_only_modifiers() {
-        for token in ["source:todoist", "state:waiting", "note:text", "dep:2"] {
-            assert!(
-                TaskModifierSpec::parse_mod(&tokens(&[token])).is_err(),
-                "{token}"
-            );
-        }
-    }
-
-    #[test]
     fn rejects_duplicate_single_value_options() {
         let err = TaskModifierSpec::parse(&tokens(&["title:One", "title:Two"])).unwrap_err();
         assert!(

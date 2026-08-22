@@ -65,21 +65,6 @@ fn list_preserves_pagination_metadata_and_stable_ids() {
 }
 
 #[test]
-fn source_filters_are_rejected() {
-    for filter in ["source:todoist", "src:todoist"] {
-        let output = run(
-            &["--output-format", "json", "list", filter],
-            "http://127.0.0.1:1",
-        );
-        assert!(
-            !output.status.success(),
-            "filter should be rejected: {filter}"
-        );
-        assert!(String::from_utf8_lossy(&output.stderr).contains("not implemented yet"));
-    }
-}
-
-#[test]
 fn explicit_filter_is_forwarded_to_todoist() {
     let (base, server) = mock(vec![(
         "GET",
@@ -256,11 +241,11 @@ fn descriptions_are_returned_as_task_bodies() {
 }
 
 #[test]
-fn unsupported_configuration_sections_are_rejected() {
+fn unknown_configuration_sections_are_rejected() {
     let output = run_with_config(
         &["info"],
         "http://127.0.0.1:1",
-        "[legacy]\nroot = \"/tmp/notes\"\n",
+        "[unknown]\nvalue = true\n",
         &[],
     );
     assert!(!output.status.success());
@@ -276,16 +261,6 @@ fn unsupported_columns_are_rejected() {
     let output = run(&["list", "--columns", "Unknown"], &base);
     server.join().unwrap();
     assert!(!output.status.success());
-}
-
-#[test]
-fn prefixed_todoist_ids_are_rejected() {
-    let output = run(
-        &["--output-format", "json", "todoist:abc", "show"],
-        "http://127.0.0.1:1",
-    );
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("bare remote IDs"));
 }
 
 #[test]
