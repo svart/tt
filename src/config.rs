@@ -21,16 +21,9 @@ struct TodoistConfig {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ColumnDefaults {
+struct ColumnsConfig {
     tasks: Option<Vec<String>>,
     agenda: Option<Vec<String>>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
-enum ColumnsConfig {
-    Global(Vec<String>),
-    Matrix { todoist: Option<ColumnDefaults> },
 }
 
 #[derive(Debug, Clone)]
@@ -70,13 +63,10 @@ impl ResolvedConfig {
             .ok()
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| "https://api.todoist.com/api/v1".to_string());
-        let (task_columns, agenda_columns) = match file.columns {
-            Some(ColumnsConfig::Global(columns)) => (Some(columns.clone()), Some(columns)),
-            Some(ColumnsConfig::Matrix { todoist }) => todoist
-                .map(|columns| (columns.tasks, columns.agenda))
-                .unwrap_or_default(),
-            None => (None, None),
-        };
+        let (task_columns, agenda_columns) = file
+            .columns
+            .map(|columns| (columns.tasks, columns.agenda))
+            .unwrap_or((None, None));
         Ok(Self {
             token,
             api_base_url,

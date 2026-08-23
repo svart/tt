@@ -1,6 +1,5 @@
 mod client;
 mod mutation;
-mod provider;
 mod table;
 
 use crate::cli::{OutputFormat, TaskListArgs, TaskShortcutArgs, TaskTableArgs};
@@ -36,8 +35,8 @@ pub struct AgendaRequest {
     pub table: TaskTableArgs,
 }
 
-fn provider_config(config: &ResolvedConfig) -> Result<provider::TodoistProviderConfig> {
-    Ok(provider::TodoistProviderConfig {
+fn client_config(config: &ResolvedConfig) -> Result<client::TodoistClientConfig> {
+    Ok(client::TodoistClientConfig {
         token: config.token()?,
         api_base_url: config.api_base_url.clone(),
         default_filter: config.default_filter.clone(),
@@ -57,7 +56,7 @@ pub fn run_list(
         return run_metadata(config, output, mode, filters, clock);
     }
     let filters = parse_task_filters_on(&args.filters, clock.today)?;
-    let mut items = provider::list_items(&provider_config(config)?, &filters, None)?;
+    let mut items = client::list_items(&client_config(config)?, &filters, None)?;
     filters.retain_matching(&mut items, clock.today);
     let fields = parse_task_sort_fields(args.sort.as_deref().unwrap_or("date,priority"))?;
     sort_task_items(&mut items, &fields);
@@ -81,8 +80,8 @@ pub fn run_agenda(
         request.filters.insert(0, format!("date:{filter}"));
     }
     let filters = parse_task_filters_on(&request.filters, clock.today)?;
-    let mut items = provider::list_items(
-        &provider_config(config)?,
+    let mut items = client::list_items(
+        &client_config(config)?,
         &filters,
         Some("!no date".to_string()),
     )?;
@@ -110,8 +109,8 @@ pub fn run_inbox(
     clock: TaskClock,
 ) -> Result<()> {
     let filters = parse_task_filters_on(&args.filters, clock.today)?;
-    let mut items = provider::list_items(
-        &provider_config(config)?,
+    let mut items = client::list_items(
+        &client_config(config)?,
         &filters,
         Some("#Inbox".to_string()),
     )?;
@@ -123,7 +122,7 @@ pub fn run_inbox(
 
 pub fn run_show(config: &ResolvedConfig, output: &OutputContext, raw_id: &str) -> Result<()> {
     let id = remote_id(raw_id)?;
-    let item = provider::get_item(&provider_config(config)?, id)?;
+    let item = client::get_item(&client_config(config)?, id)?;
     if output.is_text() {
         render_text_table(
             &[item],
@@ -147,7 +146,7 @@ pub fn run_add(
     clock: TaskClock,
 ) -> Result<ExitCode> {
     let spec = TaskModifierSpec::parse_on(tokens, clock.today)?;
-    let item = mutation::add_todoist_task(&provider_config(config)?, &spec)?;
+    let item = mutation::add_todoist_task(&client_config(config)?, &spec)?;
     #[derive(Serialize)]
     struct Created {
         created: bool,
@@ -175,7 +174,7 @@ pub fn run_done(
     dry_run: bool,
 ) -> Result<ExitCode> {
     let id = remote_id(raw_id)?;
-    let result = mutation::close_todoist_task(&provider_config(config)?, id, dry_run)?;
+    let result = mutation::close_todoist_task(&client_config(config)?, id, dry_run)?;
     if output.is_text() {
         if dry_run {
             println!("Would complete Todoist task {}", result.id);
@@ -196,7 +195,7 @@ pub fn run_state(
     dry_run: bool,
 ) -> Result<ExitCode> {
     let id = remote_id(raw_id)?;
-    match mutation::set_todoist_state(&provider_config(config)?, id, state, dry_run)? {
+    match mutation::set_todoist_state(&client_config(config)?, id, state, dry_run)? {
         mutation::TodoistStateOutput::Done(done) => {
             if output.is_text() {
                 if done.dry_run {
@@ -239,7 +238,7 @@ pub fn run_mod(
 ) -> Result<ExitCode> {
     let id = remote_id(raw_id)?;
     let spec = TaskModifierSpec::parse_mod_on(modifiers, clock.today)?;
-    let result = mutation::mod_todoist_task(&provider_config(config)?, id, &spec)?;
+    let result = mutation::mod_todoist_task(&client_config(config)?, id, &spec)?;
     let code = if result.changed {
         ExitCode::SUCCESS
     } else {
@@ -275,7 +274,7 @@ pub fn run_postpone(
     clock: TaskClock,
 ) -> Result<ExitCode> {
     let id = remote_id(raw_id)?;
-    let item = mutation::postpone_todoist_task(&provider_config(config)?, id, to, clock)?;
+    let item = mutation::postpone_todoist_task(&client_config(config)?, id, to, clock)?;
     render_changed(output, "postpone", item)?;
     Ok(ExitCode::SUCCESS)
 }
@@ -292,25 +291,21 @@ fn run_metadata(
         bail!("Task metadata commands do not accept task criteria filters.");
     }
     let rows = if mode == "projects" {
-        provider::project_rows(&provider_config(config)?)?
+        client::project_rows(&client_config(config)?)?
     } else {
-        provider::label_rows(&provider_config(config)?)?
+        client::label_rows(&client_config(config)?)?
     };
     if output.is_text() {
         for row in &rows {
-            println!("todoist  {}", row.name);
+            println!("{}", row.name);
         }
         println!();
-        println!(
-            "Total: {} task {}(s)",
-            rows.len(),
-            mode.trim_end_matches('s')
-        );
+        println!("Total: {} {}(s)", rows.len(), mode.trim_end_matches('s'));
     } else {
         #[derive(Serialize)]
         struct Metadata<'a> {
             total: usize,
-            items: &'a [provider::TaskMetadataRow],
+            items: &'a [client::TaskMetadataRow],
         }
         output.print_one(&Metadata {
             total: rows.len(),

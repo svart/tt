@@ -72,16 +72,27 @@ fn explicit_filter_is_forwarded_to_todoist() {
         r#"{"results":[{"id":"abc","content":"Filtered","priority":1}],"next_cursor":null}"#,
     )]);
     let output = run(
-        &[
-            "--output-format",
-            "json",
-            "list",
-            "todoist.filter:today | overdue",
-        ],
+        &["--output-format", "json", "list", "today | overdue"],
         &base,
     );
     server.join().unwrap();
     assert_success(&output);
+}
+
+#[test]
+fn metadata_listing_is_unprefixed() {
+    let (base, server) = mock(vec![(
+        "GET",
+        "/projects?limit=200",
+        r#"{"results":[{"id":"inbox","name":"Inbox"}],"next_cursor":null}"#,
+    )]);
+    let output = run(&["list", "projects"], &base);
+    server.join().unwrap();
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Inbox"), "stdout:\n{stdout}");
+    assert!(!stdout.contains("todoist"), "stdout:\n{stdout}");
+    assert!(stdout.contains("Total: 1 project(s)"), "stdout:\n{stdout}");
 }
 
 #[test]
@@ -147,7 +158,7 @@ fn table_columns_use_config_and_cli_adjustments() {
 [todoist]
 token_env = "TODOIST_API_TOKEN"
 
-[columns.todoist]
+[columns]
 tasks = ["Id", "Heading"]
 "#;
     let (base, server) = mock(vec![
@@ -183,7 +194,7 @@ fn explicit_table_columns_override_invalid_config() {
 [todoist]
 token_env = "TODOIST_API_TOKEN"
 
-[columns.todoist]
+[columns]
 tasks = ["Unknown"]
 "#;
     let (base, server) = mock(vec![(
@@ -368,6 +379,7 @@ fn close_reopen_and_dry_run_preserve_semantics() {
     assert_success(&closed);
     let closed_value: Value = serde_json::from_slice(&closed.stdout).unwrap();
     assert_eq!(closed_value["id"], "123");
+    assert!(closed_value.get("source").is_none());
     let reopened = run(&["--output-format", "json", "123", "state", "open"], &base);
     server.join().unwrap();
     assert_success(&reopened);

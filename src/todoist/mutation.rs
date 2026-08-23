@@ -2,7 +2,7 @@ use super::client::{
     TodoistClient, TodoistCreateTaskRequest, TodoistMetadata, TodoistTask,
     task_to_item_with_metadata,
 };
-use super::provider::TodoistProviderConfig;
+use super::client::TodoistClientConfig;
 use crate::task::TaskClock;
 use crate::task::model::{TaskItem, TaskPriority, TaskProperty};
 use crate::task::modifiers::{TaskDateArg, TaskModifierSpec, TaskPriorityArg};
@@ -14,7 +14,6 @@ use serde::Serialize;
 
 #[derive(Debug, Serialize)]
 pub struct TodoistDoneOutput {
-    pub source: &'static str,
     pub id: String,
     pub remote_id: String,
     pub completed: bool,
@@ -28,7 +27,7 @@ pub enum TodoistStateOutput {
 }
 
 pub fn set_todoist_state(
-    config: &TodoistProviderConfig,
+    config: &TodoistClientConfig,
     id: &str,
     requested_state: &str,
     dry_run: bool,
@@ -41,7 +40,7 @@ pub fn set_todoist_state(
 }
 
 pub fn add_todoist_task(
-    config: &TodoistProviderConfig,
+    config: &TodoistClientConfig,
     spec: &TaskModifierSpec,
 ) -> Result<TaskItem> {
     if is_structured_add(spec) {
@@ -51,7 +50,7 @@ pub fn add_todoist_task(
 }
 
 pub fn mod_todoist_task(
-    config: &TodoistProviderConfig,
+    config: &TodoistClientConfig,
     id: &str,
     spec: &TaskModifierSpec,
 ) -> Result<TaskModOutput> {
@@ -188,7 +187,7 @@ pub fn mod_todoist_task(
 }
 
 pub fn postpone_todoist_task(
-    config: &TodoistProviderConfig,
+    config: &TodoistClientConfig,
     id: &str,
     to: Option<&str>,
     clock: TaskClock,
@@ -236,7 +235,7 @@ pub fn postpone_todoist_task(
 }
 
 pub fn close_todoist_task(
-    config: &TodoistProviderConfig,
+    config: &TodoistClientConfig,
     id: &str,
     dry_run: bool,
 ) -> Result<TodoistDoneOutput> {
@@ -247,7 +246,6 @@ pub fn close_todoist_task(
     }
 
     Ok(TodoistDoneOutput {
-        source: "todoist",
         id: id.to_string(),
         remote_id: id.to_string(),
         completed: !dry_run,
@@ -256,7 +254,7 @@ pub fn close_todoist_task(
 }
 
 fn reopen_todoist_task(
-    config: &TodoistProviderConfig,
+    config: &TodoistClientConfig,
     id: &str,
     dry_run: bool,
 ) -> Result<TodoistStateOutput> {
@@ -281,7 +279,7 @@ fn is_structured_add(spec: &TaskModifierSpec) -> bool {
 }
 
 fn create_structured_task(
-    config: &TodoistProviderConfig,
+    config: &TodoistClientConfig,
     spec: &TaskModifierSpec,
 ) -> Result<TaskItem> {
     let client = TodoistClient::with_base_url(config.api_base_url.clone(), config.token.clone());
@@ -319,7 +317,7 @@ fn create_structured_task(
     Ok(item)
 }
 
-fn quick_add_task(config: &TodoistProviderConfig, spec: &TaskModifierSpec) -> Result<TaskItem> {
+fn quick_add_task(config: &TodoistClientConfig, spec: &TaskModifierSpec) -> Result<TaskItem> {
     let client = TodoistClient::with_base_url(config.api_base_url.clone(), config.token.clone());
     let text = spec
         .text

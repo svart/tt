@@ -2,12 +2,12 @@
 use super::clock::TaskClock;
 use super::model::TaskItem;
 use super::modifiers::parse_task_date_arg_on;
-use anyhow::{Result, bail};
+use anyhow::Result;
 use chrono::{Duration, NaiveDate, NaiveDateTime};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskFilters {
-    pub(crate) todoist_filter: Option<String>,
+    pub(crate) passthrough: Vec<String>,
     pub(crate) criteria: TaskFilterCriteria,
 }
 
@@ -39,14 +39,9 @@ fn parse_task_filters(filters: &[String]) -> Result<TaskFilters> {
 }
 
 pub fn parse_task_filters_on(filters: &[String], today: NaiveDate) -> Result<TaskFilters> {
-    let mut todoist_filter = None;
+    let mut passthrough = Vec::new();
     let mut criteria = TaskFilterCriteria::default();
     for filter in filters {
-        if let Some(value) = filter.strip_prefix("todoist.filter:") {
-            todoist_filter = Some(unquote(value).to_string());
-            continue;
-        }
-
         if matches!(filter.as_str(), "overdue" | "upcoming") {
             criteria.date = Some(match filter.as_str() {
                 "overdue" => TaskDateFilter::Overdue,
@@ -58,34 +53,55 @@ pub fn parse_task_filters_on(filters: &[String], today: NaiveDate) -> Result<Tas
 
         if let Some((key, value)) = filter.split_once(':') {
             let value = unquote(value).to_string();
-            match key {
-                "state" => criteria.state = Some(TextFilterCriteria::parse(&value)),
-                "tags" | "tag" => criteria.tags = Some(TextFilterCriteria::parse(&value)),
-                "type" | "kind" => {
-                    criteria.kind = Some(TextFilterCriteria::parse(&value.to_ascii_uppercase()))
+            let recognized = match key {
+                "state" => {
+                    criteria.state = Some(TextFilterCriteria::parse(&value));
+                    true
                 }
-                "prio" | "priority" => criteria.prio = Some(parse_priority_filter(&value)),
-                "date" => criteria.date = Some(parse_date_filter(&value, today)?),
-                "after" => criteria.after = Some(parse_datetime_filter("after", &value, today)?),
-                "before" => criteria.before = Some(parse_datetime_filter("before", &value, today)?),
-                "project" => criteria.project = Some(TextFilterCriteria::parse(&value)),
-                _ => bail!("Task filter '{filter}' is not implemented yet"),
+                "tags" | "tag" => {
+                    criteria.tags = Some(TextFilterCriteria::parse(&value));
+                    true
+                }
+                "type" | "kind" => {
+                    criteria.kind = Some(TextFilterCriteria::parse(&value.to_ascii_uppercase()));
+                    true
+                }
+                "prio" | "priority" => {
+                    criteria.prio = Some(parse_priority_filter(&value));
+                    true
+                }
+                "date" => {
+                    criteria.date = Some(parse_date_filter(&value, today)?);
+                    true
+                }
+                "after" => {
+                    criteria.after = Some(parse_datetime_filter("after", &value, today)?);
+                    true
+                }
+                "before" => {
+                    criteria.before = Some(parse_datetime_filter("before", &value, today)?);
+                    true
+                }
+                "project" => {
+                    criteria.project = Some(TextFilterCriteria::parse(&value));
+                    true
+                }
+                _ => false,
+            };
+            if recognized {
+                continue;
             }
-            continue;
         }
 
-        bail!("Task filter '{filter}' is not implemented yet");
+        passthrough.push(filter.clone());
     }
 
-    Ok(TaskFilters {
-        todoist_filter,
-        criteria,
-    })
+    Ok(TaskFilters { passthrough, criteria })
 }
 
 impl TaskFilters {
-    pub fn todoist_filter(&self) -> Option<&str> {
-        self.todoist_filter.as_deref()
+    pub fn todoist_query(&self) -> Option<String> {
+        (!self.passthrough.is_empty()).then(|| self.passthrough.join(" "))
     }
 
     pub fn has_criteria(&self) -> bool {
@@ -110,12 +126,8 @@ impl TaskFilterCriteria {
     }
 
     pub fn matches_item(&self, item: &TaskItem, today: NaiveDate) -> bool {
-        matches_state_filter(
-            item.state.as_deref(),
-            self.state.as_ref(),
-            &["open".to_string()],
-            &["done".to_string()],
-        ) && matches_tags_filter(self.tags.as_ref(), &item.tags)
+        matches_state_filter(item.state.as_deref(), self.state.as_ref())
+            && matches_tags_filter(self.tags.as_ref(), &item.tags)
             && matches_type_filter(self.kind.as_ref(), item)
             && matches_priority_filter(self.prio.as_ref(), item)
             && self
@@ -222,44 +234,26 @@ pub fn matches_type_filters(
     })
 }
 
-fn matches_state_filter(
-    value: Option<&str>,
-    filters: Option<&TextFilterCriteria>,
-    open_todo_states: &[String],
-    closed_todo_states: &[String],
-) -> bool {
+fn matches_state_filter(value: Option<&str>, filters: Option<&TextFilterCriteria>) -> bool {
     filters
         .map(TextFilterCriteria::filters)
         .unwrap_or_default()
         .iter()
         .all(|filter| match filter {
-            TextFilter::Include(target) => {
-                state_matches_target(value, target, open_todo_states, closed_todo_states)
-            }
-            TextFilter::Exclude(target) => {
-                !state_matches_target(value, target, open_todo_states, closed_todo_states)
-            }
+            TextFilter::Include(target) => state_matches_target(value, target),
+            TextFilter::Exclude(target) => !state_matches_target(value, target),
         })
 }
 
-fn state_matches_target(
-    value: Option<&str>,
-    target: &str,
-    open_todo_states: &[String],
-    closed_todo_states: &[String],
-) -> bool {
+fn state_matches_target(value: Option<&str>, target: &str) -> bool {
     let Some(value) = value else {
         return false;
     };
     match target.to_ascii_lowercase().as_str() {
-        "opened" => state_in_configured_set(value, open_todo_states),
-        "closed" => state_in_configured_set(value, closed_todo_states),
+        "opened" | "open" => value.eq_ignore_ascii_case("open"),
+        "closed" | "done" => value.eq_ignore_ascii_case("done"),
         _ => value.eq_ignore_ascii_case(target),
     }
-}
-
-fn state_in_configured_set(value: &str, states: &[String]) -> bool {
-    states.iter().any(|state| state.eq_ignore_ascii_case(value))
 }
 
 fn matches_tags_filter(filters: Option<&TextFilterCriteria>, tags: &[String]) -> bool {
@@ -397,25 +391,21 @@ mod tests {
         );
     }
 
-    fn matches_state_filter_value(
-        value: Option<&str>,
-        filters: &str,
-        open_todo_states: &[String],
-        closed_todo_states: &[String],
-    ) -> bool {
+    fn matches_state_filter_value(value: Option<&str>, filters: &str) -> bool {
         let filters = TextFilterCriteria::parse(filters);
-        matches_state_filter(value, Some(&filters), open_todo_states, closed_todo_states)
+        matches_state_filter(value, Some(&filters))
     }
 
     #[test]
-    fn rejects_unknown_filters_initially() {
-        assert!(parse_task_filters(&["unknown:value".to_string()]).is_err());
+    fn passes_unknown_filters_through_to_todoist() {
+        let filters = parse_task_filters(&["unknown:value".to_string()]).unwrap();
+        assert_eq!(filters.todoist_query().as_deref(), Some("unknown:value"));
     }
 
     #[test]
-    fn parses_todo_agenda_criteria_filters() {
+    fn parses_task_criteria_filters() {
         let filters = parse_task_filters(&[
-            "state:TODO,!WAITING".to_string(),
+            "state:open,!done".to_string(),
             "tags:!tag1,tag2".to_string(),
             "type:SCHED".to_string(),
             "prio:none".to_string(),
@@ -428,8 +418,8 @@ mod tests {
         assert_text_filters(
             &filters.criteria.state,
             &[
-                TextFilter::Include("TODO".to_string()),
-                TextFilter::Exclude("WAITING".to_string()),
+                TextFilter::Include("open".to_string()),
+                TextFilter::Exclude("done".to_string()),
             ],
         );
         assert_text_filters(
@@ -463,46 +453,16 @@ mod tests {
     }
 
     #[test]
-    fn matches_state_meta_filters_against_configured_states() {
-        let open_states = vec!["TODO".to_string(), "WAITING".to_string()];
-        let closed_states = vec!["DONE".to_string(), "CANCELED".to_string()];
-
-        assert!(matches_state_filter_value(
-            Some("TODO"),
-            "opened",
-            &open_states,
-            &closed_states
-        ));
-        assert!(matches_state_filter_value(
-            Some("DONE"),
-            "closed",
-            &open_states,
-            &closed_states
-        ));
-        assert!(matches_state_filter_value(
-            Some("TODO"),
-            "!closed",
-            &open_states,
-            &closed_states
-        ));
-        assert!(matches_state_filter_value(
-            Some("TODO"),
-            "opened,!waiting",
-            &open_states,
-            &closed_states
-        ));
-        assert!(!matches_state_filter_value(
-            Some("WAITING"),
-            "opened,!waiting",
-            &open_states,
-            &closed_states
-        ));
-        assert!(!matches_state_filter_value(
-            Some("DONE"),
-            "opened",
-            &open_states,
-            &closed_states
-        ));
+    fn matches_state_meta_filters() {
+        assert!(matches_state_filter_value(Some("open"), "opened"));
+        assert!(matches_state_filter_value(Some("open"), "open"));
+        assert!(matches_state_filter_value(Some("done"), "closed"));
+        assert!(matches_state_filter_value(Some("done"), "done"));
+        assert!(matches_state_filter_value(Some("open"), "!closed"));
+        assert!(matches_state_filter_value(Some("open"), "opened,!done"));
+        assert!(!matches_state_filter_value(Some("done"), "opened"));
+        assert!(!matches_state_filter_value(Some("open"), "closed"));
+        assert!(!matches_state_filter_value(Some("done"), "opened,!done"));
     }
 
     #[test]
@@ -601,14 +561,22 @@ mod tests {
     }
 
     #[test]
-    fn parses_todoist_filter() {
-        let filters =
-            parse_task_filters(&["todoist.filter:\"today | overdue\"".to_string()]).unwrap();
-        assert_eq!(filters.todoist_filter.as_deref(), Some("today | overdue"));
+    fn passes_queries_through_to_todoist() {
+        let filters = parse_task_filters(&["today | overdue".to_string()]).unwrap();
+        assert_eq!(filters.todoist_query().as_deref(), Some("today | overdue"));
     }
 
     #[test]
-    fn parses_todoist_filter_alone() {
-        assert!(parse_task_filters(&["todoist.filter:today".to_string()]).is_ok());
+    fn passes_unknown_keys_alongside_criteria() {
+        let filters = parse_task_filters(&[
+            "state:open".to_string(),
+            "due before: friday".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(
+            filters.todoist_query().as_deref(),
+            Some("due before: friday")
+        );
+        assert!(filters.criteria.state.is_some());
     }
 }

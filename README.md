@@ -7,7 +7,7 @@
 `tt` talks directly to Todoist’s API and does not maintain a local task
 database. For task-listing commands, processing happens in this order:
 
-1. `todoist.filter:<query>` and configured default filters are sent to
+1. Filters that are not recognized as local criteria are passed straight to
    Todoist and applied by the API. Agenda and inbox views also add their
    built-in Todoist filter at this stage.
 2. Local criteria such as `state:`, `tags:`, `date:`, `after:`, `before:`,
@@ -49,7 +49,8 @@ Task commands are available directly under `tt`:
 
 ```bash
 tt list
-tt list 'todoist.filter:today | overdue'
+tt list 'today | overdue'
+tt list '#Inbox !#Work'
 tt agenda
 tt agenda today
 tt agenda week
@@ -98,7 +99,7 @@ Todoist and optional table columns in this file:
 token_env = "TODOIST_API_TOKEN"
 default_filter = "today | overdue"
 
-[columns.todoist]
+[columns]
 tasks = ["Id", "State", "Prio", "Tags", "Project", "Heading"]
 agenda = ["Id", "Date", "State", "Type", "Prio", "Tags", "Project", "Heading"]
 ```
