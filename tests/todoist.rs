@@ -117,6 +117,38 @@ fn agenda_and_inbox_use_server_side_filters() {
 }
 
 #[test]
+fn agenda_and_inbox_combine_explicit_and_view_filters() {
+    let (base, server) = mock(vec![
+        (
+            "GET",
+            "/tasks/filter?query=%28%21no%20date%29%20%26%20%28%40work%29&limit=200",
+            r#"{"results":[],"next_cursor":null}"#,
+        ),
+        (
+            "GET",
+            "/tasks/filter?query=%28%23Inbox%29%20%26%20%28%40work%29&limit=200",
+            r#"{"results":[],"next_cursor":null}"#,
+        ),
+    ]);
+    let agenda = run(&["--output-format", "json", "agenda", "@work"], &base);
+    assert_success(&agenda);
+    let inbox = run(&["--output-format", "json", "inbox", "@work"], &base);
+    server.join().unwrap();
+    assert_success(&inbox);
+}
+
+#[test]
+fn metadata_listing_rejects_trailing_filters() {
+    let output = run(&["list", "projects", "today"], "http://127.0.0.1:1");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Task metadata commands do not accept filters"),
+        "stderr:\n{stderr}"
+    );
+}
+
+#[test]
 fn text_agenda_keeps_overdue_and_upcoming_sections() {
     let (base, server) = mock(vec![(
         "GET",

@@ -1,8 +1,8 @@
+use super::client::TodoistClientConfig;
 use super::client::{
     TodoistClient, TodoistCreateTaskRequest, TodoistMetadata, TodoistTask,
     task_to_item_with_metadata,
 };
-use super::client::TodoistClientConfig;
 use crate::task::TaskClock;
 use crate::task::model::{TaskItem, TaskPriority, TaskProperty};
 use crate::task::modifiers::{TaskDateArg, TaskModifierSpec, TaskPriorityArg};
@@ -39,10 +39,7 @@ pub fn set_todoist_state(
     }
 }
 
-pub fn add_todoist_task(
-    config: &TodoistClientConfig,
-    spec: &TaskModifierSpec,
-) -> Result<TaskItem> {
+pub fn add_todoist_task(config: &TodoistClientConfig, spec: &TaskModifierSpec) -> Result<TaskItem> {
     if is_structured_add(spec) {
         return create_structured_task(config, spec);
     }

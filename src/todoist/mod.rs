@@ -53,7 +53,7 @@ pub fn run_list(
         && matches!(mode, "projects" | "tags" | "labels")
     {
         let filters = &args.filters[1..];
-        return run_metadata(config, output, mode, filters, clock);
+        return run_metadata(config, output, mode, filters);
     }
     let filters = parse_task_filters_on(&args.filters, clock.today)?;
     let mut items = client::list_items(&client_config(config)?, &filters, None)?;
@@ -284,11 +284,9 @@ fn run_metadata(
     output: &OutputContext,
     mode: &str,
     filters: &[String],
-    clock: TaskClock,
 ) -> Result<ExitCode> {
-    let parsed = parse_task_filters_on(filters, clock.today)?;
-    if parsed.has_criteria() {
-        bail!("Task metadata commands do not accept task criteria filters.");
+    if !filters.is_empty() {
+        bail!("Task metadata commands do not accept filters.");
     }
     let rows = if mode == "projects" {
         client::project_rows(&client_config(config)?)?

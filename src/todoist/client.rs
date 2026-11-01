@@ -321,10 +321,12 @@ pub fn list_items(
     view_filter: Option<String>,
 ) -> Result<Vec<TaskItem>> {
     let client = TodoistClient::with_base_url(config.api_base_url.clone(), config.token.clone());
-    let requested_filter = filters
-        .todoist_query()
-        .or(view_filter)
-        .or_else(|| config.default_filter.clone());
+    let requested_filter = match (view_filter, filters.todoist_query()) {
+        (Some(view), Some(query)) => Some(format!("({view}) & ({query})")),
+        (Some(view), None) => Some(view),
+        (None, Some(query)) => Some(query),
+        (None, None) => config.default_filter.clone(),
+    };
     let tasks = match requested_filter {
         Some(filter) => client.filter_tasks(&filter)?,
         None => client.list_tasks()?,

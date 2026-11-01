@@ -96,16 +96,15 @@ pub fn parse_task_filters_on(filters: &[String], today: NaiveDate) -> Result<Tas
         passthrough.push(filter.clone());
     }
 
-    Ok(TaskFilters { passthrough, criteria })
+    Ok(TaskFilters {
+        passthrough,
+        criteria,
+    })
 }
 
 impl TaskFilters {
     pub fn todoist_query(&self) -> Option<String> {
         (!self.passthrough.is_empty()).then(|| self.passthrough.join(" "))
-    }
-
-    pub fn has_criteria(&self) -> bool {
-        self.criteria.has_filters()
     }
 
     pub fn retain_matching(&self, items: &mut Vec<TaskItem>, today: NaiveDate) {
@@ -114,17 +113,6 @@ impl TaskFilters {
 }
 
 impl TaskFilterCriteria {
-    pub fn has_filters(&self) -> bool {
-        self.state.is_some()
-            || self.tags.is_some()
-            || self.kind.is_some()
-            || self.prio.is_some()
-            || self.date.is_some()
-            || self.after.is_some()
-            || self.before.is_some()
-            || self.project.is_some()
-    }
-
     pub fn matches_item(&self, item: &TaskItem, today: NaiveDate) -> bool {
         matches_state_filter(item.state.as_deref(), self.state.as_ref())
             && matches_tags_filter(self.tags.as_ref(), &item.tags)
@@ -568,11 +556,9 @@ mod tests {
 
     #[test]
     fn passes_unknown_keys_alongside_criteria() {
-        let filters = parse_task_filters(&[
-            "state:open".to_string(),
-            "due before: friday".to_string(),
-        ])
-        .unwrap();
+        let filters =
+            parse_task_filters(&["state:open".to_string(), "due before: friday".to_string()])
+                .unwrap();
         assert_eq!(
             filters.todoist_query().as_deref(),
             Some("due before: friday")
