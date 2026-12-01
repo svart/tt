@@ -1,7 +1,8 @@
 use crate::task::{
     TaskDate, TaskDateValue, TaskFilters, TaskId, TaskItem, TaskPriority, TaskState, TaskStatus,
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, NaiveDate, NaiveTime, SecondsFormat, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -139,6 +140,7 @@ pub struct TodoistCreateTaskRequest {
 
 #[derive(Debug, Deserialize)]
 struct Paginated<T> {
+    #[serde(alias = "items")]
     results: Vec<T>,
     #[serde(default)]
     next_cursor: Option<String>,
@@ -157,6 +159,55 @@ impl TodoistClient {
         self.get_paginated("/tasks", &[])
     }
 
+    pub fn list_project_items(&self, project_id: &str) -> Result<Vec<TaskItem>> {
+        let tasks = self.get_paginated("/tasks", &[("project_id", project_id)])?;
+        self.items_with_projects(tasks)
+    }
+
+    pub fn list_completed_items(
+        &self,
+        since: NaiveDate,
+        until: Option<NaiveDate>,
+        project_id: Option<&str>,
+    ) -> Result<Vec<TaskItem>> {
+        fn midnight(date: NaiveDate) -> DateTime<Utc> {
+            date.and_time(NaiveTime::MIN).and_utc()
+        }
+
+        let mut start = midnight(since);
+        let end = until.map(midnight).unwrap_or_else(Utc::now);
+        ensure!(
+            start < end,
+            "The completed-task start must be before the exclusive end"
+        );
+
+        let mut tasks: Vec<TodoistTask> = Vec::new();
+        while start < end {
+            // Stay below the API's three-calendar-month limit.
+            let next = start + (end - start).min(TimeDelta::days(84));
+            let since = start.to_rfc3339_opts(SecondsFormat::AutoSi, true);
+            let until = next.to_rfc3339_opts(SecondsFormat::AutoSi, true);
+            let mut params = vec![("since", since.as_str()), ("until", until.as_str())];
+            if let Some(id) = project_id {
+                params.push(("project_id", id));
+            }
+            tasks.extend(
+                self.get_paginated("/tasks/completed/by_completion_date", &params)
+                    .with_context(|| {
+                        format!("Listing completed tasks from {since} through {until}")
+                    })?,
+            );
+            start = next;
+        }
+
+        let mut items = self.items_with_projects(tasks)?;
+        for item in &mut items {
+            item.status = TaskStatus::Completed;
+            item.state = Some(TaskState::new("done"));
+        }
+        Ok(items)
+    }
+
     pub fn filter_tasks(&self, filter: &str) -> Result<Vec<TodoistTask>> {
         self.get_paginated("/tasks/filter", &[("query", filter)])
     }
@@ -167,6 +218,21 @@ impl TodoistClient {
 
     pub fn list_projects(&self) -> Result<Vec<TodoistProject>> {
         self.get_paginated("/projects", &[])
+    }
+
+    pub fn list_archived_projects(&self) -> Result<Vec<TodoistProject>> {
+        self.get_paginated("/projects/archived", &[])
+    }
+
+    pub fn get_project(&self, id: &str) -> Result<TodoistProject> {
+        self.get_json(&format!("/projects/{id}"))
+    }
+
+    pub fn rename_project(&self, id: &str, name: &str) -> Result<TodoistProject> {
+        self.post_json(
+            &format!("/projects/{id}"),
+            &serde_json::json!({ "name": name }),
+        )
     }
 
     pub fn list_labels(&self) -> Result<Vec<TodoistLabel>> {
@@ -198,6 +264,18 @@ impl TodoistClient {
 
     pub fn reopen_task(&self, id: &str) -> Result<()> {
         self.post_no_content(&format!("/tasks/{id}/reopen"), &serde_json::json!({}))
+    }
+
+    fn items_with_projects(&self, tasks: Vec<TodoistTask>) -> Result<Vec<TaskItem>> {
+        let metadata = if tasks.iter().any(|task| task.project_id.is_some()) {
+            Some(TodoistMetadata::new(self.list_projects()?))
+        } else {
+            None
+        };
+        Ok(tasks
+            .into_iter()
+            .map(|task| task_to_item_with_metadata(task, metadata.as_ref()))
+            .collect())
     }
 
     fn get_paginated<T: for<'de> Deserialize<'de>>(
@@ -348,16 +426,7 @@ pub fn list_items(
         Some(filter) => client.filter_tasks(&filter)?,
         None => client.list_tasks()?,
     };
-    let metadata = if tasks.iter().any(|task| task.project_id.is_some()) {
-        Some(TodoistMetadata::new(client.list_projects()?))
-    } else {
-        None
-    };
-    let items = tasks
-        .into_iter()
-        .map(|task| task_to_item_with_metadata(task, metadata.as_ref()))
-        .collect::<Vec<_>>();
-    Ok(items)
+    client.items_with_projects(tasks)
 }
 
 pub fn get_item(config: &TodoistClientConfig, id: &str) -> Result<TaskItem> {
@@ -372,10 +441,14 @@ pub fn get_item(config: &TodoistClientConfig, id: &str) -> Result<TaskItem> {
     Ok(item)
 }
 
-pub fn project_rows(config: &TodoistClientConfig) -> Result<Vec<TaskMetadataRow>> {
+pub fn project_rows(config: &TodoistClientConfig, archived: bool) -> Result<Vec<TaskMetadataRow>> {
     let client = TodoistClient::with_base_url(config.api_base_url.clone(), config.token.clone());
-    Ok(client
-        .list_projects()?
+    let projects = if archived {
+        client.list_archived_projects()?
+    } else {
+        client.list_projects()?
+    };
+    Ok(projects
         .into_iter()
         .map(|project| TaskMetadataRow {
             id: project.id,

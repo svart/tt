@@ -8,6 +8,7 @@ use std::ops::Deref;
 #[serde(rename_all = "lowercase")]
 pub enum TaskStatus {
     Open,
+    Completed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]

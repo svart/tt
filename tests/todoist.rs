@@ -682,3 +682,142 @@ fn text_agenda_renders_only_populated_days_and_deduplicates_same_day_dates() {
     assert_eq!(stdout.matches("One scheduled task").count(), 1);
     assert_eq!(stdout.matches("╭───").count(), 1);
 }
+
+#[test]
+fn task_and_project_renames_target_one_item_and_only_change_its_name() {
+    let (base, server) = mock_bodies(vec![
+        (
+            "GET",
+            "/projects/P1",
+            Value::Null,
+            r#"{"id":"P1","name":"Заметки","is_archived":true}"#,
+        ),
+        (
+            "POST",
+            "/tasks/T1",
+            json!({"content":"Read the report"}),
+            r#"{"id":"T1","content":"Read the report","checked":true}"#,
+        ),
+        (
+            "POST",
+            "/projects/P1",
+            json!({"name":"Research notes"}),
+            r#"{"id":"P1","name":"Research notes","is_archived":true}"#,
+        ),
+    ]);
+    let project = run(&["project", "P1", "show"], &base);
+    assert_success(&project);
+    assert!(String::from_utf8_lossy(&project.stdout).contains("Заметки"));
+
+    let task = run(
+        &["--output-format", "json", "T1", "rename", "Read the report"],
+        &base,
+    );
+    assert_success(&task);
+    let response: Value = serde_json::from_slice(&task.stdout).unwrap();
+    assert_eq!(
+        response,
+        json!({"id":"T1","name":"Read the report","dry_run":false})
+    );
+    let project = run(&["project", "P1", "rename", "Research notes"], &base);
+    assert_success(&project);
+    server.join().unwrap();
+    assert!(String::from_utf8_lossy(&project.stdout).contains("Research notes"));
+}
+
+#[test]
+fn item_rename_dry_runs_make_no_api_requests() {
+    for args in [
+        vec!["T1", "rename", "New title", "--dry-run"],
+        vec!["project", "P1", "rename", "New name", "--dry-run"],
+    ] {
+        let output = run(&args, "http://127.0.0.1:1");
+        assert_success(&output);
+        assert!(String::from_utf8_lossy(&output.stdout).contains("Would rename"));
+    }
+}
+
+#[test]
+fn list_for_individual_renames_can_discover_active_archived_and_completed_items() {
+    let (base, server) = mock(vec![
+        (
+            "GET",
+            "/tasks?limit=200",
+            r#"{"results":[{"id":"T1","content":"Позвонить"}]}"#,
+        ),
+        (
+            "GET",
+            "/projects/archived?limit=200",
+            r#"{"results":[{"id":"P1","name":"Архив"}],"next_cursor":"more"}"#,
+        ),
+        (
+            "GET",
+            "/projects/archived?limit=200&cursor=more",
+            r#"{"results":[]}"#,
+        ),
+        (
+            "GET",
+            "/tasks?project_id=P1&limit=200",
+            r#"{"results":[{"id":"T2","content":"Прочитать"}]}"#,
+        ),
+        (
+            "GET",
+            "/tasks/completed/by_completion_date?since=2025-01-01T00%3A00%3A00Z&until=2025-03-26T00%3A00%3A00Z&limit=200",
+            r#"{"items":[{"id":"T3","content":"Купить"}],"next_cursor":"history"}"#,
+        ),
+        (
+            "GET",
+            "/tasks/completed/by_completion_date?since=2025-01-01T00%3A00%3A00Z&until=2025-03-26T00%3A00%3A00Z&limit=200&cursor=history",
+            r#"{"items":[]}"#,
+        ),
+        (
+            "GET",
+            "/tasks/completed/by_completion_date?since=2025-03-26T00%3A00%3A00Z&until=2025-04-01T00%3A00%3A00Z&limit=200",
+            r#"{"items":[]}"#,
+        ),
+    ]);
+    let active = run_with_config(
+        &["--output-format", "json", "list", "--no-default-filter"],
+        &base,
+        "[todoist]\ndefault_filter = \"today\"\n",
+        &[("TODOIST_API_TOKEN", "test-token")],
+    );
+    assert_success(&active);
+    let active: Value = serde_json::from_slice(&active.stdout).unwrap();
+    assert_eq!(active["items"][0]["display_id"], "T1");
+
+    let archived = run(
+        &["--output-format", "json", "list", "projects", "--archived"],
+        &base,
+    );
+    assert_success(&archived);
+    let archived: Value = serde_json::from_slice(&archived.stdout).unwrap();
+    assert_eq!(archived["items"][0]["id"], "P1");
+
+    let scoped = run(
+        &["--output-format", "json", "list", "--project-id", "P1"],
+        &base,
+    );
+    assert_success(&scoped);
+    let scoped: Value = serde_json::from_slice(&scoped.stdout).unwrap();
+    assert_eq!(scoped["items"][0]["display_id"], "T2");
+
+    let completed = run(
+        &[
+            "--output-format",
+            "json",
+            "list",
+            "completed",
+            "--since",
+            "2025-01-01",
+            "--until",
+            "2025-04-01",
+        ],
+        &base,
+    );
+    assert_success(&completed);
+    server.join().unwrap();
+    let completed: Value = serde_json::from_slice(&completed.stdout).unwrap();
+    assert_eq!(completed["items"][0]["display_id"], "T3");
+    assert_eq!(completed["items"][0]["state"], "done");
+}

@@ -33,6 +33,7 @@ pub fn run(config: &ResolvedConfig, output: &OutputContext, command: Command) ->
         Command::Agenda(args) => run_agenda(config, output, args, clock),
         Command::Inbox(args) => super::todoist::run_inbox(config, output, args, clock),
         Command::Add(args) => super::todoist::run_add(config, output, &args.text, clock),
+        Command::Project { id, action } => super::todoist::run_project(config, output, &id, action),
         Command::Action(action) => run_action(config, output, action, clock),
         Command::Target(args) => run_action(config, output, parse_id_first(&args)?, clock),
         Command::Info => unreachable!("info is handled before task dispatch"),
@@ -159,6 +160,9 @@ fn run_action(
         TaskAction::Done(args) => super::todoist::run_done(config, output, &args.id, args.dry_run),
         TaskAction::Postpone(args) => {
             super::todoist::run_postpone(config, output, &args.id, args.to.as_deref(), clock)
+        }
+        TaskAction::Rename { id, args } => {
+            super::todoist::run_task_rename(config, output, &id, args)
         }
         TaskAction::Mod(args) => {
             super::todoist::run_mod(config, output, &args.id, &args.modifiers, clock)

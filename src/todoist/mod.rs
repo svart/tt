@@ -2,7 +2,9 @@ mod client;
 mod mutation;
 mod table;
 
-use crate::cli::{OutputFormat, TaskListArgs, TaskShortcutArgs, TaskTableArgs};
+use crate::cli::{
+    OutputFormat, ProjectAction, RenameArgs, TaskListArgs, TaskShortcutArgs, TaskTableArgs,
+};
 use crate::config::ResolvedConfig;
 use crate::output::OutputContext;
 use crate::task::{
@@ -10,7 +12,7 @@ use crate::task::{
     agenda_window_cutoff, apply_limit, parse_task_filters_on, parse_task_sort_fields,
     sort_task_items,
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use chrono::NaiveDate;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -52,20 +54,69 @@ fn client_config(config: &ResolvedConfig) -> Result<client::TodoistClientConfig>
     })
 }
 
+fn todoist_client(config: &ResolvedConfig) -> Result<client::TodoistClient> {
+    Ok(client::TodoistClient::with_base_url(
+        &config.api_base_url,
+        config.token()?,
+    ))
+}
+
 pub fn run_list(
     config: &ResolvedConfig,
     output: &OutputContext,
     args: TaskListArgs,
     clock: TaskClock,
 ) -> Result<ExitCode> {
-    if let Some(mode) = args.filters.first().map(String::as_str)
-        && matches!(mode, "projects" | "tags" | "labels")
-    {
-        let filters = &args.filters[1..];
-        return run_metadata(config, output, mode, filters);
+    let mode = args.filters.first().map(String::as_str);
+    ensure!(
+        !args.archived || mode == Some("projects"),
+        "--archived requires 'tt list projects'"
+    );
+    ensure!(
+        args.since.is_none() || mode == Some("completed"),
+        "--since and --until require 'tt list completed'"
+    );
+    if let Some(mode @ ("projects" | "tags" | "labels")) = mode {
+        ensure!(
+            args.project_id.is_none(),
+            "--project-id is available for task lists"
+        );
+        return run_metadata(config, output, mode, &args.filters[1..], args.archived);
     }
-    let filters = parse_task_filters_on(&args.filters, clock.today)?;
-    let mut items = client::list_items(&client_config(config)?, &filters, None)?;
+
+    let completed = mode == Some("completed");
+    let filter_args = if completed {
+        &args.filters[1..]
+    } else {
+        &args.filters
+    };
+    let filters = parse_task_filters_on(filter_args, clock.today)?;
+    let mut items = if completed {
+        let since = args
+            .since
+            .context("'tt list completed' requires --since YYYY-MM-DD")?;
+        ensure!(
+            filters.todoist_query().is_none(),
+            "Use local criteria to filter completed tasks"
+        );
+        todoist_client(config)?.list_completed_items(
+            since,
+            args.until,
+            args.project_id.as_deref(),
+        )?
+    } else if let Some(id) = &args.project_id {
+        ensure!(
+            filters.todoist_query().is_none(),
+            "Use local criteria with --project-id"
+        );
+        todoist_client(config)?.list_project_items(id)?
+    } else {
+        let mut client = client_config(config)?;
+        if args.no_default_filter {
+            client.default_filter = None;
+        }
+        client::list_items(&client, &filters, None)?
+    };
     filters.retain_matching(&mut items, clock.today);
     let fields = parse_task_sort_fields(args.sort.as_deref().unwrap_or("date,priority"))?;
     sort_task_items(&mut items, &fields);
@@ -77,6 +128,109 @@ pub fn run_list(
         &args.table,
         ListView::Flat,
     )
+}
+
+pub fn run_project(
+    config: &ResolvedConfig,
+    output: &OutputContext,
+    id: &str,
+    action: ProjectAction,
+) -> Result<ExitCode> {
+    match action {
+        ProjectAction::Show => {
+            validate_item_id(id)?;
+            let project = todoist_client(config)?.get_project(id)?;
+            if output.is_text() {
+                println!("Project {}: {}", project.id, project.name);
+            } else {
+                output.print_one(&project)?;
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        ProjectAction::Rename(args) => run_rename(config, output, id, args, RenameKind::Project),
+    }
+}
+
+pub fn run_task_rename(
+    config: &ResolvedConfig,
+    output: &OutputContext,
+    id: &str,
+    args: RenameArgs,
+) -> Result<ExitCode> {
+    run_rename(config, output, id, args, RenameKind::Task)
+}
+
+enum RenameKind {
+    Task,
+    Project,
+}
+
+fn run_rename(
+    config: &ResolvedConfig,
+    output: &OutputContext,
+    id: &str,
+    args: RenameArgs,
+    kind: RenameKind,
+) -> Result<ExitCode> {
+    validate_item_id(id)?;
+    ensure!(!args.name.trim().is_empty(), "The new name cannot be empty");
+    let item_type = match kind {
+        RenameKind::Task => "task",
+        RenameKind::Project => "project",
+    };
+    if !args.dry_run {
+        let client = todoist_client(config)?;
+        let (updated_id, name) = match kind {
+            RenameKind::Task => {
+                let task = client
+                    .update_task(id, &serde_json::json!({ "content": args.name }))
+                    .with_context(|| format!("Renaming task {id}"))?;
+                (task.id, task.content)
+            }
+            RenameKind::Project => {
+                let project = client
+                    .rename_project(id, &args.name)
+                    .with_context(|| format!("Renaming project {id}"))?;
+                (project.id, project.name)
+            }
+        };
+        ensure!(
+            updated_id == id && name == args.name,
+            "Todoist's response did not confirm the rename of {item_type} {id}"
+        );
+    }
+    if output.is_text() {
+        let action = if args.dry_run {
+            "Would rename"
+        } else {
+            "Renamed"
+        };
+        println!("{action} {item_type} {id} to {:?}", args.name);
+    } else {
+        #[derive(Serialize)]
+        struct RenameResult<'a> {
+            id: &'a str,
+            name: &'a str,
+            dry_run: bool,
+        }
+        output.print_one(&RenameResult {
+            id,
+            name: &args.name,
+            dry_run: args.dry_run,
+        })?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn validate_item_id(id: &str) -> Result<()> {
+    ensure!(
+        !id.is_empty()
+            && id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+        "Expected a bare Todoist item ID"
+    );
+    Ok(())
 }
 
 pub fn run_agenda(
@@ -315,12 +469,13 @@ fn run_metadata(
     output: &OutputContext,
     mode: &str,
     filters: &[String],
+    archived: bool,
 ) -> Result<ExitCode> {
     if !filters.is_empty() {
         bail!("Task metadata commands do not accept filters.");
     }
     let rows = if mode == "projects" {
-        client::project_rows(&client_config(config)?)?
+        client::project_rows(&client_config(config)?, archived)?
     } else {
         client::label_rows(&client_config(config)?)?
     };

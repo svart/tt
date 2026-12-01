@@ -1,3 +1,4 @@
+use chrono::NaiveDate;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
@@ -27,12 +28,34 @@ pub enum Command {
     Inbox(TaskShortcutArgs),
     #[command(about = "Add a task")]
     Add(TaskAddArgs),
+    #[command(about = "Show or rename one project by ID")]
+    Project {
+        id: String,
+        #[command(subcommand)]
+        action: ProjectAction,
+    },
     #[command(flatten)]
     Action(TaskAction),
     #[command(about = "Show resolved configuration without secrets")]
     Info,
     #[command(external_subcommand)]
     Target(Vec<String>),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ProjectAction {
+    #[command(about = "Show the project name and ID")]
+    Show,
+    #[command(about = "Rename the project")]
+    Rename(RenameArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct RenameArgs {
+    #[arg(value_name = "NAME")]
+    pub name: String,
+    #[arg(long, help = "Preview the requested name without sending a request")]
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -47,6 +70,12 @@ pub enum TaskAction {
     Postpone(TaskPostponeArgs),
     #[command(about = "Modify a task", hide = true)]
     Mod(TaskModArgs),
+    #[command(about = "Rename one task by ID", hide = true)]
+    Rename {
+        id: String,
+        #[command(flatten)]
+        args: RenameArgs,
+    },
 }
 
 #[derive(Parser)]
@@ -72,6 +101,25 @@ pub struct TaskTableArgs {
 pub struct TaskListArgs {
     #[arg(value_name = "MODE_OR_FILTER")]
     pub filters: Vec<String>,
+    #[arg(long, help = "Ignore the configured default task filter")]
+    pub no_default_filter: bool,
+    #[arg(long, value_name = "ID", help = "List tasks in one project by ID")]
+    pub project_id: Option<String>,
+    #[arg(long, help = "List archived projects with 'tt list projects'")]
+    pub archived: bool,
+    #[arg(
+        long,
+        value_name = "YYYY-MM-DD",
+        help = "Start date in UTC for 'tt list completed'"
+    )]
+    pub since: Option<NaiveDate>,
+    #[arg(
+        long,
+        requires = "since",
+        value_name = "YYYY-MM-DD",
+        help = "Exclusive UTC end date for 'tt list completed' (default: now)"
+    )]
+    pub until: Option<NaiveDate>,
     #[arg(long, value_name = "SORT")]
     pub sort: Option<String>,
     #[arg(long)]

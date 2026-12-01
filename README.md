@@ -94,6 +94,35 @@ tt list --columns +Project
 tt agenda --columns -Project
 ```
 
+## Rename individual tasks and projects
+
+Find task IDs in the task list. Use JSON to include project IDs.
+
+```bash
+tt list --no-default-filter
+tt list completed --since 2020-01-01
+tt --output-format json list projects
+tt --output-format json list projects --archived
+tt list --project-id PROJECT_ID
+```
+
+`--since` is a UTC date. Use a date before your first completed task to
+include all available history. `--until` sets an exclusive UTC end date and
+defaults to the current time. Add `--project-id` to limit either task list to
+one project.
+
+```bash
+tt TASK_ID show
+tt project PROJECT_ID show
+tt TASK_ID rename "Read the report" --dry-run
+tt project PROJECT_ID rename "Research notes" --dry-run
+```
+
+A dry run prints the proposed name locally. Omit `--dry-run` to send the
+rename to Todoist. Each rename updates one title or project name by ID.
+Todoist permissions and edit restrictions apply to completed tasks and
+archived projects. Use the completed list to read completed task titles.
+
 ## Configuration
 
 `TT_CONFIG` overrides the default `~/.config/tt.toml` location. Configure
