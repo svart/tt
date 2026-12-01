@@ -6,13 +6,14 @@ use crate::cli::{OutputFormat, TaskListArgs, TaskShortcutArgs, TaskTableArgs};
 use crate::config::ResolvedConfig;
 use crate::output::OutputContext;
 use crate::task::{
-    TaskClock, TaskItem, TaskModifierSpec, TaskSortField, agenda_day_section_label, apply_limit,
-    parse_task_filters_on, parse_task_sort_fields, retain_agenda_window_task_items_on,
+    TaskClock, TaskDateFilter, TaskItem, TaskModifierSpec, TaskSortField, agenda_day_section_label,
+    agenda_window_cutoff, apply_limit, parse_task_filters_on, parse_task_sort_fields,
     sort_task_items,
 };
 use anyhow::{Result, bail};
 use chrono::NaiveDate;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::process::ExitCode;
 use tabled::builder::Builder;
 use tabled::settings::Style;
@@ -24,6 +25,14 @@ pub enum AgendaKind {
     Week,
     Overdue,
     Upcoming,
+}
+
+enum ListView {
+    Flat,
+    Agenda {
+        today: NaiveDate,
+        cutoff: Option<NaiveDate>,
+    },
 }
 
 pub struct AgendaRequest {
@@ -60,34 +69,52 @@ pub fn run_list(
     filters.retain_matching(&mut items, clock.today);
     let fields = parse_task_sort_fields(args.sort.as_deref().unwrap_or("date,priority"))?;
     sort_task_items(&mut items, &fields);
-    render_items(config, output, items, args.limit, &args.table, None, clock)
+    render_items(
+        config,
+        output,
+        items,
+        args.limit,
+        &args.table,
+        ListView::Flat,
+    )
 }
 
 pub fn run_agenda(
     config: &ResolvedConfig,
     output: &OutputContext,
-    mut request: AgendaRequest,
+    request: AgendaRequest,
     clock: TaskClock,
 ) -> Result<ExitCode> {
-    let date_filter = match request.kind {
+    let today = clock.today;
+    let cutoff = request
+        .days
+        .map(|days| agenda_window_cutoff(today, days))
+        .transpose()?;
+    let shortcut = match request.kind {
         AgendaKind::All => None,
-        AgendaKind::Today => Some("today"),
-        AgendaKind::Week => Some("week"),
-        AgendaKind::Overdue => Some("overdue"),
-        AgendaKind::Upcoming => Some("upcoming"),
+        AgendaKind::Today => Some(TaskDateFilter::Today),
+        AgendaKind::Week => Some(TaskDateFilter::Week),
+        AgendaKind::Overdue => Some(TaskDateFilter::Overdue),
+        AgendaKind::Upcoming => Some(TaskDateFilter::Upcoming),
     };
-    if let Some(filter) = date_filter {
-        request.filters.insert(0, format!("date:{filter}"));
-    }
-    let filters = parse_task_filters_on(&request.filters, clock.today)?;
+    let filters = parse_task_filters_on(&request.filters, today)?;
     let mut items = client::list_items(
         &client_config(config)?,
         &filters,
         Some("!no date".to_string()),
     )?;
-    filters.retain_matching(&mut items, clock.today);
-    if let Some(days) = request.days {
-        retain_agenda_window_task_items_on(&mut items, days, clock.today);
+    filters.retain_matching(&mut items, today);
+    if let Some(shortcut) = shortcut {
+        items.retain(|item| shortcut.matches_item(item, today));
+    }
+    if let Some(cutoff) = cutoff {
+        items.retain(|item| {
+            item.is_overdue_on(today)
+                || item
+                    .dates()
+                    .into_iter()
+                    .any(|date| (today..=cutoff).contains(&date))
+        });
     }
     let fields = parse_task_sort_fields(request.sort.as_deref().unwrap_or("date,priority"))?;
     sort_task_items(&mut items, &fields);
@@ -97,8 +124,7 @@ pub fn run_agenda(
         items,
         request.limit,
         &request.table,
-        Some(request.days),
-        clock,
+        ListView::Agenda { today, cutoff },
     )
 }
 
@@ -107,7 +133,7 @@ pub fn run_inbox(
     output: &OutputContext,
     args: TaskShortcutArgs,
     clock: TaskClock,
-) -> Result<()> {
+) -> Result<ExitCode> {
     let filters = parse_task_filters_on(&args.filters, clock.today)?;
     let mut items = client::list_items(
         &client_config(config)?,
@@ -116,8 +142,14 @@ pub fn run_inbox(
     )?;
     filters.retain_matching(&mut items, clock.today);
     sort_task_items(&mut items, &[TaskSortField::Priority]);
-    render_items(config, output, items, args.limit, &args.table, None, clock)?;
-    Ok(())
+    render_items(
+        config,
+        output,
+        items,
+        args.limit,
+        &args.table,
+        ListView::Flat,
+    )
 }
 
 pub fn run_show(config: &ResolvedConfig, output: &OutputContext, raw_id: &str) -> Result<()> {
@@ -131,7 +163,6 @@ pub fn run_show(config: &ResolvedConfig, output: &OutputContext, raw_id: &str) -
                 columns: None,
             },
             None,
-            false,
         )?;
         Ok(())
     } else {
@@ -319,16 +350,16 @@ fn render_items(
     mut items: Vec<TaskItem>,
     limit: Option<usize>,
     table: &TaskTableArgs,
-    agenda_days: Option<Option<i64>>,
-    clock: TaskClock,
+    view: ListView,
 ) -> Result<ExitCode> {
     let total = apply_limit(&mut items, limit);
     match output.format() {
         OutputFormat::Text => {
-            if let Some(days) = agenda_days {
-                render_agenda_text(&items, table, config.columns(true), days, clock)?;
-            } else {
-                render_text_table(&items, table, config.columns(false), false)?;
+            match view {
+                ListView::Flat => render_text_table(&items, table, config.columns(false))?,
+                ListView::Agenda { today, cutoff } => {
+                    render_agenda_text(&items, table, config.columns(true), today, cutoff)?;
+                }
             }
             println!();
             println!("Shown: {}, Total: {total} task(s)", items.len());
@@ -350,53 +381,51 @@ fn render_agenda_text(
     items: &[TaskItem],
     table: &TaskTableArgs,
     configured: Option<&[String]>,
-    days: Option<i64>,
-    clock: TaskClock,
+    today: NaiveDate,
+    cutoff: Option<NaiveDate>,
 ) -> Result<()> {
     if items.is_empty() {
         println!("No tasks found.");
         return Ok(());
     }
 
-    let overdue = items
-        .iter()
-        .filter(|item| item.is_overdue_on(clock.today))
-        .cloned()
-        .collect::<Vec<_>>();
-    let mut sections = vec![("Overdue".to_string(), overdue)];
-
-    match days {
-        None => {
-            let today = items
-                .iter()
-                .filter(|item| {
-                    !item.is_overdue_on(clock.today) && item.dates().contains(&clock.today)
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            let upcoming = items
-                .iter()
-                .filter(|item| {
-                    !item.is_overdue_on(clock.today) && !item.dates().contains(&clock.today)
-                })
-                .cloned()
-                .collect::<Vec<_>>();
-            sections.push(("Today".to_string(), today));
-            sections.push(("Upcoming".to_string(), upcoming));
+    let mut overdue = Vec::new();
+    let mut due_today = Vec::new();
+    let mut upcoming = Vec::new();
+    let mut by_date = BTreeMap::<NaiveDate, Vec<&TaskItem>>::new();
+    for item in items {
+        if item.is_overdue_on(today) {
+            overdue.push(item);
+            continue;
         }
-        Some(days) => {
-            for offset in 0..days.max(0) {
-                let date = clock.today + chrono::Duration::days(offset);
-                let daily = items
-                    .iter()
-                    .filter(|item| !item.is_overdue_on(clock.today) && item.dates().contains(&date))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                sections.push((agenda_day_section_label(clock.today, date), daily));
+        let mut dates = item.dates();
+        if let Some(cutoff) = cutoff {
+            dates.dedup();
+            for date in dates
+                .into_iter()
+                .filter(|date| (today..=cutoff).contains(date))
+            {
+                by_date.entry(date).or_default().push(item);
             }
+        } else if dates.contains(&today) {
+            due_today.push(item);
+        } else {
+            upcoming.push(item);
         }
     }
-    table::render_sectioned_text_table(&sections, table, configured)
+
+    let mut sections = vec![("Overdue".to_string(), overdue)];
+    if cutoff.is_some() {
+        sections.extend(
+            by_date
+                .into_iter()
+                .map(|(date, items)| (agenda_day_section_label(today, date), items)),
+        );
+    } else {
+        sections.push(("Today".to_string(), due_today));
+        sections.push(("Upcoming".to_string(), upcoming));
+    }
+    table::render_sectioned_text_table(sections, table, configured)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -462,33 +491,19 @@ fn render_text_table(
     items: &[TaskItem],
     table_options: &TaskTableArgs,
     configured: Option<&[String]>,
-    agenda: bool,
 ) -> Result<()> {
     if items.is_empty() {
         println!("No tasks found.");
         return Ok(());
     }
-    let defaults = if agenda {
-        vec![
-            Column::Id,
-            Column::Date,
-            Column::State,
-            Column::Type,
-            Column::Prio,
-            Column::Tags,
-            Column::Project,
-            Column::Heading,
-        ]
-    } else {
-        vec![
-            Column::Id,
-            Column::State,
-            Column::Prio,
-            Column::Tags,
-            Column::Project,
-            Column::Heading,
-        ]
-    };
+    let defaults = [
+        Column::Id,
+        Column::State,
+        Column::Prio,
+        Column::Tags,
+        Column::Project,
+        Column::Heading,
+    ];
     let columns = resolve_columns(table_options.columns.as_deref(), configured, &defaults)?;
     let mut builder = Builder::new();
     builder.push_record(columns.iter().map(|column| column.name()));

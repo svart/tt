@@ -55,6 +55,8 @@ pub struct TodoistDeadline {
 pub struct TodoistProject {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub inbox_project: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -81,6 +83,14 @@ impl TodoistMetadata {
         self.projects_by_id
             .get(id)
             .map(|project| project.name.as_str())
+    }
+
+    pub fn inbox_project_id(&self) -> Result<&str> {
+        self.projects_by_id
+            .values()
+            .find(|project| project.inbox_project)
+            .map(|project| project.id.as_str())
+            .context("Todoist Inbox project was not found")
     }
 
     pub fn resolve_project_id(&self, value: &str) -> Result<String> {
@@ -171,8 +181,15 @@ impl TodoistClient {
         self.post_json("/tasks", request)
     }
 
-    pub fn update_task(&self, id: &str, request: &serde_json::Value) -> Result<()> {
-        self.post_no_content(&format!("/tasks/{id}"), request)
+    pub fn update_task(&self, id: &str, request: &serde_json::Value) -> Result<TodoistTask> {
+        self.post_json(&format!("/tasks/{id}"), request)
+    }
+
+    pub fn move_task(&self, id: &str, project_id: &str) -> Result<TodoistTask> {
+        self.post_json(
+            &format!("/tasks/{id}/move"),
+            &serde_json::json!({ "project_id": project_id }),
+        )
     }
 
     pub fn close_task(&self, id: &str) -> Result<()> {
@@ -494,11 +511,15 @@ fn todoist_error(err: ureq::Error) -> anyhow::Error {
     }
 }
 
+fn endpoint_path(path: &str) -> &str {
+    path.split_once('?').map_or(path, |(endpoint, _)| endpoint)
+}
+
 fn log_todoist_request(method: &'static str, path: &str) {
     tracing::debug!(
         target: HTTP_LOG_TARGET,
         method,
-        path,
+        path = endpoint_path(path),
         "todoist request"
     );
 }
@@ -512,7 +533,7 @@ fn log_todoist_response(
     tracing::debug!(
         target: HTTP_LOG_TARGET,
         method,
-        path,
+        path = endpoint_path(path),
         status,
         content_length,
         "todoist response"
@@ -523,8 +544,8 @@ fn log_todoist_error(method: &'static str, path: &str, err: &ureq::Error) {
     tracing::debug!(
         target: HTTP_LOG_TARGET,
         method,
-        path,
-        error = %err,
+        path = endpoint_path(path),
+        status = match err { ureq::Error::StatusCode(code) => Some(*code), _ => None },
         "todoist request failed"
     );
 }

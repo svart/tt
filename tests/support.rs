@@ -100,38 +100,54 @@ pub fn mock(
 pub fn mock_bodies(
     responses: Vec<(&'static str, &'static str, serde_json::Value, &'static str)>,
 ) -> (String, thread::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let base_url = format!("http://{}", listener.local_addr().unwrap());
-    let handle = thread::spawn(move || {
-        for (method, path, expected_body, body) in responses {
-            let mut stream = accept(&listener, method, path);
-            let request = read_request(&mut stream, method, path);
-            assert_request(&request, method, path, "test-token");
-            if !expected_body.is_null() {
-                let actual: serde_json::Value =
-                    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-                assert_eq!(actual, expected_body);
-            }
-            respond(&mut stream, body);
-        }
-    });
-    (base_url, handle)
+    mock_responses(
+        responses
+            .into_iter()
+            .map(|(method, path, request, body)| (method, path, request, "200 OK", body))
+            .collect(),
+        "test-token",
+    )
 }
 
 pub fn mock_with_token(
     responses: Vec<(&'static str, &'static str, &'static str)>,
     token: &'static str,
 ) -> (String, thread::JoinHandle<()>) {
+    mock_responses(
+        responses
+            .into_iter()
+            .map(|(method, path, body)| (method, path, serde_json::Value::Null, "200 OK", body))
+            .collect(),
+        token,
+    )
+}
+
+type MockResponse = (
+    &'static str,
+    &'static str,
+    serde_json::Value,
+    &'static str,
+    &'static str,
+);
+
+pub fn mock_responses(
+    responses: Vec<MockResponse>,
+    token: &'static str,
+) -> (String, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let base_url = format!("http://{}", listener.local_addr().unwrap());
     let handle = thread::spawn(move || {
-        for (method, path, body) in responses {
+        for (method, path, expected_body, status, body) in responses {
             let mut stream = accept(&listener, method, path);
             let request = read_request(&mut stream, method, path);
             assert_request(&request, method, path, token);
-            respond(&mut stream, body);
+            if !expected_body.is_null() {
+                let actual: serde_json::Value =
+                    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+                assert_eq!(actual, expected_body);
+            }
+            respond(&mut stream, status, body);
         }
     });
     (base_url, handle)
@@ -150,9 +166,9 @@ fn assert_request(request: &str, method: &str, path: &str, token: &str) {
     );
 }
 
-fn respond(stream: &mut TcpStream, body: &str) {
+fn respond(stream: &mut TcpStream, status: &str, body: &str) {
     let response = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(),
         body
     );

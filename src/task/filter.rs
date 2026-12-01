@@ -143,7 +143,8 @@ impl TaskDateFilter {
             }
             TaskDateFilter::Overdue => item.is_overdue_on(today),
             TaskDateFilter::Upcoming => {
-                !item.is_overdue && item.dates().iter().any(|item_date| *item_date > today)
+                !item.is_overdue_on(today)
+                    && item.dates().iter().any(|item_date| *item_date > today)
             }
             TaskDateFilter::Any(filters) => filters
                 .iter()

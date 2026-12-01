@@ -8,7 +8,7 @@ use tabled::settings::style::Border;
 use tabled::settings::{Modify, Padding, Span, Style, Width};
 
 pub(super) fn render_sectioned_text_table(
-    sections: &[(String, Vec<TaskItem>)],
+    sections: Vec<(String, Vec<&TaskItem>)>,
     table_options: &TaskTableArgs,
     configured: Option<&[String]>,
 ) -> Result<()> {
@@ -23,7 +23,32 @@ pub(super) fn render_sectioned_text_table(
         Column::Heading,
     ];
     let columns = resolve_columns(table_options.columns.as_deref(), configured, &defaults)?;
-    let widths = agenda_column_widths(sections, &columns);
+    let mut maximums = columns
+        .iter()
+        .map(|column| get_text_width(column.name()))
+        .collect::<Vec<_>>();
+    let sections = sections
+        .into_iter()
+        .filter(|(_, items)| !items.is_empty())
+        .map(|(label, items)| {
+            let rows = items
+                .into_iter()
+                .map(|item| {
+                    columns
+                        .iter()
+                        .zip(&mut maximums)
+                        .map(|(column, width)| {
+                            let value = cell(item, *column);
+                            *width = (*width).max(get_text_width(&value));
+                            value
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            (label, rows)
+        })
+        .collect::<Vec<_>>();
+    let widths = agenda_column_widths(maximums, &columns);
     let section_width = widths.iter().sum::<usize>() + table_padding_width(columns.len());
 
     let mut builder = Builder::new();
@@ -31,14 +56,14 @@ pub(super) fn render_sectioned_text_table(
     let mut section_rows = Vec::new();
     let mut item_rows = Vec::new();
     let mut row = 1;
-    for (label, items) in sections.iter().filter(|(_, items)| !items.is_empty()) {
+    for (label, rows) in sections {
         let mut delimiter = vec![String::new(); columns.len()];
-        delimiter[0] = section_top_delimiter(label, section_width);
+        delimiter[0] = section_top_delimiter(&label, section_width);
         builder.push_record(delimiter);
         section_rows.push(row);
         row += 1;
-        for item in items {
-            builder.push_record(columns.iter().map(|column| cell(item, *column)));
+        for cells in rows {
+            builder.push_record(cells);
             item_rows.push(row);
             row += 1;
         }
@@ -51,20 +76,21 @@ pub(super) fn render_sectioned_text_table(
 
     let mut table = builder.build();
     table.with(Style::blank());
+    let item_ranges = agenda_item_ranges(&section_rows);
     for (index, width) in widths.iter().enumerate() {
         table.with(
             Modify::new(Columns::one(index).intersect(Rows::one(0)))
                 .with(Width::wrap(*width).keep_words(true)),
         );
-        for range in agenda_item_ranges(&section_rows) {
+        for range in &item_ranges {
             table.with(
-                Modify::new(Columns::one(index).intersect(Rows::new(range)))
+                Modify::new(Columns::one(index).intersect(Rows::new(range.clone())))
                     .with(Width::wrap(*width).keep_words(true)),
             );
         }
     }
     if table_options.line_sep {
-        for item_row in item_rows.into_iter().filter(|row| *row >= 2) {
+        for item_row in item_rows {
             table.with(Modify::new(Rows::one(item_row)).with(Border::new().top('─')));
         }
     }
@@ -86,17 +112,7 @@ fn agenda_item_ranges(section_rows: &[usize]) -> Vec<std::ops::Range<usize>> {
         .collect()
 }
 
-fn agenda_column_widths(sections: &[(String, Vec<TaskItem>)], columns: &[Column]) -> Vec<usize> {
-    let maximums = columns
-        .iter()
-        .map(|column| {
-            sections
-                .iter()
-                .flat_map(|(_, items)| items)
-                .map(|item| get_text_width(&cell(item, *column)))
-                .fold(get_text_width(column.name()), usize::max)
-        })
-        .collect::<Vec<_>>();
+fn agenda_column_widths(maximums: Vec<usize>, columns: &[Column]) -> Vec<usize> {
     let Some(terminal_width) = terminal_width() else {
         return maximums;
     };

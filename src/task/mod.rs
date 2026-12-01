@@ -8,18 +8,22 @@ pub(crate) mod mutation;
 
 pub use clock::TaskClock;
 pub use common::{
-    TaskSortField, agenda_day_section_label, apply_limit, parse_task_sort_fields,
-    retain_agenda_window_task_items_on, sort_task_items,
+    TaskSortField, agenda_day_section_label, agenda_window_cutoff, apply_limit,
+    parse_task_sort_fields, sort_task_items,
 };
-pub use filter::{TaskFilters, parse_task_filters_on};
+pub use filter::{TaskDateFilter, TaskFilters, parse_task_filters_on};
 pub use id::TaskId;
 pub use model::{TaskDate, TaskDateValue, TaskItem, TaskPriority, TaskState, TaskStatus};
 pub use modifiers::TaskModifierSpec;
 
-use crate::cli::{Command, TaskAgendaArgs, TaskAgendaCommand, TaskShortcutArgs, TaskUpcomingArgs};
+use crate::cli::{
+    Command, TaskAction, TaskActionCli, TaskAgendaArgs, TaskAgendaCommand, TaskShortcutArgs,
+    TaskUpcomingArgs,
+};
 use crate::config::ResolvedConfig;
 use crate::output::OutputContext;
 use anyhow::{Result, bail};
+use clap::Parser;
 use std::process::ExitCode;
 
 pub fn run(config: &ResolvedConfig, output: &OutputContext, command: Command) -> Result<ExitCode> {
@@ -27,23 +31,10 @@ pub fn run(config: &ResolvedConfig, output: &OutputContext, command: Command) ->
     match command {
         Command::List(args) => super::todoist::run_list(config, output, args, clock),
         Command::Agenda(args) => run_agenda(config, output, args, clock),
-        Command::Inbox(args) => {
-            super::todoist::run_inbox(config, output, args, clock)?;
-            Ok(ExitCode::SUCCESS)
-        }
-        Command::Show(args) => {
-            super::todoist::run_show(config, output, &args.id)?;
-            Ok(ExitCode::SUCCESS)
-        }
-        Command::State(args) => {
-            super::todoist::run_state(config, output, &args.id, &args.state, args.dry_run)
-        }
-        Command::Done(args) => super::todoist::run_done(config, output, &args.id, args.dry_run),
+        Command::Inbox(args) => super::todoist::run_inbox(config, output, args, clock),
         Command::Add(args) => super::todoist::run_add(config, output, &args.text, clock),
-        Command::Postpone(args) => {
-            super::todoist::run_postpone(config, output, &args.id, args.to.as_deref(), clock)
-        }
-        Command::Target(args) => run_id_first(config, output, &args, clock),
+        Command::Action(action) => run_action(config, output, action, clock),
+        Command::Target(args) => run_action(config, output, parse_id_first(&args)?, clock),
         Command::Info => unreachable!("info is handled before task dispatch"),
     }
 }
@@ -136,71 +127,41 @@ fn run_upcoming(
     )
 }
 
-fn run_id_first(
-    config: &ResolvedConfig,
-    output: &OutputContext,
-    args: &[String],
-    clock: TaskClock,
-) -> Result<ExitCode> {
-    let Some((id, rest)) = args.split_first() else {
+fn parse_id_first(args: &[String]) -> Result<TaskAction> {
+    let [id, action, rest @ ..] = args else {
         bail!("Expected task ID and subcommand");
     };
-    let Some((command, command_args)) = rest.split_first() else {
-        bail!("Expected subcommand after task ID");
-    };
-    match command.as_str() {
-        "show" if command_args.is_empty() => {
-            super::todoist::run_show(config, output, id)?;
+    if action.starts_with('-') {
+        bail!("Expected a task subcommand after ID");
+    }
+    let argv = ["tt", action.as_str(), id.as_str()]
+        .into_iter()
+        .chain(rest.iter().map(String::as_str));
+    Ok(TaskActionCli::try_parse_from(argv)
+        .unwrap_or_else(|error| error.exit())
+        .action)
+}
+
+fn run_action(
+    config: &ResolvedConfig,
+    output: &OutputContext,
+    action: TaskAction,
+    clock: TaskClock,
+) -> Result<ExitCode> {
+    match action {
+        TaskAction::Show(args) => {
+            super::todoist::run_show(config, output, &args.id)?;
             Ok(ExitCode::SUCCESS)
         }
-        "done" => {
-            let dry_run = parse_dry_run(command_args)?;
-            super::todoist::run_done(config, output, id, dry_run)
+        TaskAction::State(args) => {
+            super::todoist::run_state(config, output, &args.id, &args.state, args.dry_run)
         }
-        "state" => {
-            let (state, dry_run) = parse_state(command_args)?;
-            super::todoist::run_state(config, output, id, state, dry_run)
+        TaskAction::Done(args) => super::todoist::run_done(config, output, &args.id, args.dry_run),
+        TaskAction::Postpone(args) => {
+            super::todoist::run_postpone(config, output, &args.id, args.to.as_deref(), clock)
         }
-        "postpone" => {
-            let to = parse_to(command_args)?;
-            super::todoist::run_postpone(config, output, id, to.as_deref(), clock)
+        TaskAction::Mod(args) => {
+            super::todoist::run_mod(config, output, &args.id, &args.modifiers, clock)
         }
-        "mod" if !command_args.is_empty() => {
-            super::todoist::run_mod(config, output, id, command_args, clock)
-        }
-        "mod" => bail!("Expected at least one task modifier after task mod"),
-        other => bail!(
-            "Unknown task subcommand '{other}' after ID. Expected show, state, done, postpone, or mod"
-        ),
-    }
-}
-
-fn parse_dry_run(args: &[String]) -> Result<bool> {
-    if args.iter().all(|arg| arg == "--dry-run") && args.len() <= 1 {
-        Ok(!args.is_empty())
-    } else {
-        bail!("Unexpected argument for task done")
-    }
-}
-
-fn parse_state(args: &[String]) -> Result<(&str, bool)> {
-    let state = args
-        .iter()
-        .find(|arg| arg.as_str() != "--dry-run")
-        .ok_or_else(|| anyhow::anyhow!("Expected state after task state"))?;
-    if args
-        .iter()
-        .any(|arg| arg != state && arg.as_str() != "--dry-run")
-    {
-        bail!("Unexpected argument for task state");
-    }
-    Ok((state, args.iter().any(|arg| arg == "--dry-run")))
-}
-
-fn parse_to(args: &[String]) -> Result<Option<String>> {
-    match args {
-        [] => Ok(None),
-        [flag, value] if flag == "--to" => Ok(Some(value.clone())),
-        _ => bail!("Use task <ID> postpone [--to DATE]"),
     }
 }

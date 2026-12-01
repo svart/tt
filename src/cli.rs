@@ -25,20 +25,35 @@ pub enum Command {
     Agenda(TaskAgendaArgs),
     #[command(about = "Show inbox tasks")]
     Inbox(TaskShortcutArgs),
+    #[command(about = "Add a task")]
+    Add(TaskAddArgs),
+    #[command(flatten)]
+    Action(TaskAction),
+    #[command(about = "Show resolved configuration without secrets")]
+    Info,
+    #[command(external_subcommand)]
+    Target(Vec<String>),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TaskAction {
     #[command(about = "Show detailed task information", hide = true)]
     Show(TaskTargetArgs),
     #[command(about = "Set task state", hide = true)]
     State(TaskStateArgs),
     #[command(about = "Complete a task", hide = true)]
     Done(TaskDoneArgs),
-    #[command(about = "Add a task")]
-    Add(TaskAddArgs),
     #[command(about = "Postpone a recurring task", hide = true)]
     Postpone(TaskPostponeArgs),
-    #[command(about = "Show resolved configuration without secrets")]
-    Info,
-    #[command(external_subcommand)]
-    Target(Vec<String>),
+    #[command(about = "Modify a task", hide = true)]
+    Mod(TaskModArgs),
+}
+
+#[derive(Parser)]
+#[command(name = "tt")]
+pub struct TaskActionCli {
+    #[command(subcommand)]
+    pub action: TaskAction,
 }
 
 #[derive(Debug, Args, Clone)]
@@ -142,4 +157,11 @@ pub struct TaskPostponeArgs {
     pub id: String,
     #[arg(long, value_name = "DATE")]
     pub to: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct TaskModArgs {
+    pub id: String,
+    #[arg(required = true, value_name = "MODIFIER")]
+    pub modifiers: Vec<String>,
 }

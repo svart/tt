@@ -42,15 +42,13 @@ pub fn apply_limit<T>(items: &mut Vec<T>, limit: Option<usize>) -> usize {
     total
 }
 
-pub fn agenda_window_cutoff(today: NaiveDate, days: i64) -> Option<NaiveDate> {
-    if days <= 0 {
-        return None;
+pub fn agenda_window_cutoff(today: NaiveDate, days: i64) -> Result<NaiveDate> {
+    if days < 0 {
+        bail!("--days must be nonnegative");
     }
-    chrono::Duration::try_days(days - 1).and_then(|duration| today.checked_add_signed(duration))
-}
-
-pub fn date_in_agenda_window(date: NaiveDate, today: NaiveDate, days: i64) -> bool {
-    agenda_window_cutoff(today, days).is_some_and(|cutoff| date >= today && date <= cutoff)
+    chrono::Duration::try_days(days - 1)
+        .and_then(|duration| today.checked_add_signed(duration))
+        .ok_or_else(|| anyhow::anyhow!("--days exceeds the supported date range"))
 }
 
 pub fn agenda_day_section_label(today: NaiveDate, date: NaiveDate) -> String {
@@ -71,16 +69,6 @@ pub fn parse_task_sort_fields(sort: &str) -> Result<Vec<TaskSortField>> {
         bail!("Task sort must include at least one field");
     }
     fields.into_iter().map(TaskSortField::parse).collect()
-}
-
-pub fn retain_agenda_window_task_items_on(items: &mut Vec<TaskItem>, days: i64, today: NaiveDate) {
-    items.retain(|item| {
-        item.is_overdue_on(today)
-            || item
-                .dates()
-                .into_iter()
-                .any(|date| date_in_agenda_window(date, today, days))
-    });
 }
 
 pub fn sort_task_items(items: &mut [TaskItem], fields: &[TaskSortField]) {

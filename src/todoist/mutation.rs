@@ -9,7 +9,7 @@ use crate::task::modifiers::{TaskDateArg, TaskModifierSpec, TaskPriorityArg};
 use crate::task::mutation::{
     TaskModChange, TaskModOutput, mod_date, mod_optional_text, mod_title, parse_mutation_due_date,
 };
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -51,8 +51,6 @@ pub fn mod_todoist_task(
     id: &str,
     spec: &TaskModifierSpec,
 ) -> Result<TaskModOutput> {
-    use anyhow::Context;
-
     let client = TodoistClient::with_base_url(config.api_base_url.clone(), config.token.clone());
     let existing = client.get_task(id)?;
     let needs_metadata = existing.project_id.is_some() || spec.project.is_some();
@@ -65,7 +63,7 @@ pub fn mod_todoist_task(
     let mut request = serde_json::Map::new();
     let mut changes = Vec::new();
 
-    if let Some(title) = mod_title(spec)? {
+    if let Some(title) = mod_title(spec)?.filter(|title| *title != old_item.title) {
         push_change(
             &mut changes,
             TaskProperty::Title,
@@ -74,17 +72,20 @@ pub fn mod_todoist_task(
         );
         request.insert("content".to_string(), serde_json::Value::String(title));
     }
-    if let Some(description) = spec.description.as_deref() {
-        let new = description.trim().to_string();
+    if let Some(description) = spec.description.as_deref().map(str::trim)
+        && description != old_item.body.as_deref().unwrap_or_default()
+    {
         push_change(
             &mut changes,
             TaskProperty::Description,
             old_item.body.clone(),
-            (!new.is_empty()).then_some(new.clone()),
+            (!description.is_empty()).then(|| description.to_string()),
         );
-        request.insert("description".to_string(), serde_json::Value::String(new));
+        request.insert("description".to_string(), serde_json::json!(description));
     }
-    if let Some(labels) = &spec.labels {
+    if let Some(labels) = &spec.labels
+        && *labels != old_item.tags
+    {
         let old = (!old_item.tags.is_empty()).then(|| old_item.tags.join(", "));
         let new = (!labels.is_empty()).then(|| labels.join(", "));
         push_change(&mut changes, TaskProperty::Tags, old, new);
@@ -95,73 +96,58 @@ pub fn mod_todoist_task(
             TaskPriorityArg::Clear => 1,
             TaskPriorityArg::Set(priority) => priority_value(priority),
         };
-        push_change(
-            &mut changes,
-            TaskProperty::Priority,
-            old_item.priority.map(|priority| priority.to_string()),
-            priority_label(priority),
-        );
-        request.insert("priority".to_string(), serde_json::json!(priority));
-    }
-    if let Some(date) = mod_date(spec.due.as_ref()) {
-        if old_item.scheduled_date_str() != date.as_deref() {
-            let new_raw = date.as_ref().map(format_task_date);
-            push_change(
-                &mut changes,
-                TaskProperty::Scheduled,
-                old_item.scheduled.as_ref().map(|date| date.raw.clone()),
-                new_raw,
-            );
+        let old = old_item.priority.map(|priority| priority.to_string());
+        let new = priority_label(priority);
+        if old != new {
+            push_change(&mut changes, TaskProperty::Priority, old, new);
+            request.insert("priority".to_string(), serde_json::json!(priority));
         }
-        request.insert(
-            "due_date".to_string(),
-            date.map_or(serde_json::Value::Null, |date| {
-                serde_json::Value::String(date.to_string())
-            }),
-        );
     }
-    if let Some(date) = mod_date(spec.deadline.as_ref()) {
-        if old_item.deadline_date_str() != date.as_deref() {
-            let new_raw = date.as_ref().map(format_task_date);
-            push_change(
-                &mut changes,
-                TaskProperty::Deadline,
-                old_item.deadline.as_ref().map(|date| date.raw.clone()),
-                new_raw,
-            );
-        }
-        request.insert(
-            "deadline_date".to_string(),
-            date.map_or(serde_json::Value::Null, |date| {
-                serde_json::Value::String(date.to_string())
-            }),
-        );
-    }
-    if let Some(project) = mod_optional_text(spec.project.as_deref()) {
-        let (project_id, project_name) = match project {
-            Some(project) => {
-                let metadata = metadata
-                    .as_ref()
-                    .context("Todoist project metadata was not loaded")?;
-                let project_id = metadata.resolve_project_id(&project)?;
-                let project_name = metadata
-                    .project_name(&project_id)
-                    .unwrap_or(&project_id)
-                    .to_string();
-                (serde_json::Value::String(project_id), Some(project_name))
+    for (property, key, previous, requested) in [
+        (
+            TaskProperty::Scheduled,
+            "due_date",
+            &old_item.scheduled,
+            &spec.due,
+        ),
+        (
+            TaskProperty::Deadline,
+            "deadline_date",
+            &old_item.deadline,
+            &spec.deadline,
+        ),
+    ] {
+        if let Some(date) = mod_date(requested.as_ref()) {
+            let old = previous.as_ref().map(|date| date.raw.clone());
+            let new = date.as_ref().map(format_task_date);
+            if old != new {
+                push_change(&mut changes, property, old, new);
+                request.insert(key.to_string(), serde_json::json!(date));
             }
-            None => (serde_json::Value::Null, None),
-        };
-        push_change(
-            &mut changes,
-            TaskProperty::Project,
-            old_item.project.clone(),
-            project_name,
-        );
-        request.insert("project_id".to_string(), project_id);
+        }
     }
 
-    changes.retain(|change| change.old != change.new);
+    let mut move_to = None;
+    if let Some(project) = mod_optional_text(spec.project.as_deref()) {
+        let metadata = metadata
+            .as_ref()
+            .context("Todoist project metadata was not loaded")?;
+        let project_id = match project {
+            Some(project) => metadata.resolve_project_id(&project)?,
+            None => metadata.inbox_project_id()?.to_string(),
+        };
+        if old_item.project_id.as_deref() != Some(&project_id) {
+            let name = metadata.project_name(&project_id).unwrap_or(&project_id);
+            push_change(
+                &mut changes,
+                TaskProperty::Project,
+                old_item.project.clone(),
+                Some(name.to_string()),
+            );
+            move_to = Some(project_id);
+        }
+    }
+
     if changes.is_empty() {
         return Ok(TaskModOutput {
             changed: false,
@@ -171,9 +157,20 @@ pub fn mod_todoist_task(
         });
     }
 
-    client.update_task(id, &serde_json::Value::Object(request))?;
-    let task = client.get_task(id)?;
-    let metadata = metadata_for_task(&client, &task)?.or(metadata);
+    let mut task = existing;
+    let fields_changed = !request.is_empty();
+    if fields_changed {
+        task = client.update_task(id, &serde_json::Value::Object(request))?;
+    }
+    if let Some(project_id) = move_to {
+        task = client.move_task(id, &project_id).with_context(|| {
+            if fields_changed {
+                format!("Todoist task {id} fields were updated, but the project move could not be confirmed")
+            } else {
+                format!("Todoist task {id} project move could not be confirmed")
+            }
+        })?;
+    }
     let item = task_to_item_with_metadata(task, metadata.as_ref());
     Ok(TaskModOutput {
         changed: true,
@@ -224,9 +221,8 @@ pub fn postpone_todoist_task(
             update
         }
     };
-    client.update_task(id, &update)?;
-    let task = client.get_task(id)?;
-    let metadata = metadata_for_task(&client, &task)?;
+    let metadata = metadata_for_task(&client, &existing)?;
+    let task = client.update_task(id, &update)?;
     let item = task_to_item_with_metadata(task, metadata.as_ref());
     Ok(item)
 }

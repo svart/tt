@@ -12,12 +12,17 @@ database. For task-listing commands, processing happens in this order:
    built-in Todoist filter at this stage.
 2. Local criteria such as `state:`, `tags:`, `date:`, `after:`, `before:`,
    `prio:`, and `project:` are applied to the returned tasks.
-3. Agenda window selection, if requested, is applied locally.
+3. Agenda shortcuts apply their own date criteria alongside any explicit
+   filters. `--days` includes today and any remaining days in the window, plus
+   overdue tasks. A window of zero shows only overdue tasks.
 4. Results are sorted, limited, and rendered as text or JSON.
 
 Add, modify, complete, and postpone commands send changes to Todoist
 immediately; use `--dry-run` where supported to inspect an action without
-changing the task.
+changing the task. Use `mod project:NAME_OR_ID` to move a task or `mod project:`
+to move it to the Inbox. When one command edits fields and moves the task,
+field edits are sent first. If the move cannot be confirmed, the command
+reports that the field edits succeeded.
 
 ## Install
 
@@ -110,5 +115,5 @@ agenda = ["Id", "Date", "State", "Type", "Prio", "Tags", "Project", "Heading"]
 
 `TT_LOG=debug` enables diagnostics. `TT_LOG_HTTP=1` enables scrubbed Todoist
 HTTP metadata. `TT_LOG_FORMAT=json` selects JSON logs. HTTP logs include method,
-path, status, pagination counts, and response length; they never include the
-token, request body, task title, or description.
+endpoint path, status, pagination counts, and response length. Query values,
+cursors, tokens, and request bodies are omitted.
